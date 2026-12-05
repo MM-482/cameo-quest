@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="cameo_player_speed" type="id" />
+    <item name="cameo_player_quick_settings" type="id" />
+    <item name="cameo_player_tv_heading" type="id" />
+    <item name="cameo_player_context" type="id" />
+    <item name="cameo_player_tv_times" type="id" />
+    <item name="cameo_player_remaining" type="id" />
+</resources>

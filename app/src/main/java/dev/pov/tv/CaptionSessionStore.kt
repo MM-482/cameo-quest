@@ -24,10 +24,11 @@ internal interface CaptionSessionMetadata {
     fun write(value: String)
 }
 
-private class EncryptedCaptionSessionMetadata(context: Context) : CaptionSessionMetadata {
+private class EncryptedCaptionSessionMetadata(context: Context, profileId: String) : CaptionSessionMetadata {
     private val store = SecureStore(context)
-    override fun read() = store.get("cameo.caption_sessions.v1", "{}")
-    override fun write(value: String) = store.put("cameo.caption_sessions.v1", value)
+    private val key = CameoProfiles.scopedKey("cameo.caption_sessions.v1", profileId)
+    override fun read() = store.get(key, "{}")
+    override fun write(value: String) = store.put(key, value)
 }
 
 /**
@@ -40,11 +41,15 @@ internal class CaptionSessionStore internal constructor(
     private val cacheRoot: File,
     private val filesRoot: File,
     private val metadata: CaptionSessionMetadata,
+    private val directoryName: String = "cameo-caption-selections",
 ) {
-    constructor(context: Context) : this(context.applicationContext.cacheDir, context.applicationContext.filesDir,
-        EncryptedCaptionSessionMetadata(context.applicationContext))
+    constructor(context: Context, profileId: String = CameoProfiles.activeId(context)) : this(
+        context.applicationContext.cacheDir, context.applicationContext.filesDir,
+        EncryptedCaptionSessionMetadata(context.applicationContext, profileId),
+        CameoProfiles.scopedKey("cameo-caption-selections", profileId),
+    )
 
-    private val directory get() = File(filesRoot, "cameo-caption-selections")
+    private val directory get() = File(filesRoot, directoryName)
 
     fun restore(identity: PlaybackIdentity?, fallbackKey: String = ""): CaptionSessionSelection? = synchronized(lock) {
         val key = key(identity, fallbackKey) ?: return@synchronized null

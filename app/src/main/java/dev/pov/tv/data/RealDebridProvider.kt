@@ -4,8 +4,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal class RealDebridProvider(private val http: ProviderTransport) : ProviderBackend {
-    private fun call(token: String, path: String, fields: List<Pair<String, String>>? = null): String =
-        http.request("$BASE$path", if (fields == null) "GET" else "POST", mapOf("Authorization" to "Bearer $token"), fields)
+    private fun call(token: String, path: String, fields: List<Pair<String, String>>? = null): String {
+        fun send() = http.request("$BASE$path", if (fields == null) "GET" else "POST",
+            mapOf("Authorization" to "Bearer ${RealDebridTokens.bearer(http, token)}"), fields)
+        return try { send() } catch (error: ApiException) {
+            // A signed-in account's access token can be revoked early; renew it once and repeat the request.
+            if (error.code != 401 || !RealDebridTokens.isSignIn(token)) throw error
+            RealDebridTokens.forget(token)
+            send()
+        }
+    }
     override fun account(token: String, username: String): ProviderAccount {
         val user = providerObject(call(token, "/user"))
         if (!user.has("id") || user.has("error")) throw ApiException(401, "Real-Debrid did not verify this account.")

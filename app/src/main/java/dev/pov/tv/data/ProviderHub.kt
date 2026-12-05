@@ -128,7 +128,7 @@ class ProviderHub internal constructor(private val credentials: ProviderCredenti
     }
     /** Caller must compare the captured account revision before presenting the resolved result. */
     fun resolve(id: String, source: SourceItem, identity: PlaybackIdentity, expectedRevision: String? = null): ProviderPlayback =
-      if (source.directUrl.isNotBlank()) directPlayback(source) else session(id, expectedRevision) { account ->
+      if (source.directUrl.isNotBlank()) directPlayback(source, identity) else session(id, expectedRevision) { account ->
         val token = account.token
         when (id) {
             "torbox" -> ProviderPlayback(snapshotResolver(account).resolve(source, identity))
@@ -137,7 +137,7 @@ class ProviderHub internal constructor(private val credentials: ProviderCredenti
         }
     }
     fun prepare(id: String, source: SourceItem, identity: PlaybackIdentity, expectedRevision: String? = null): ProviderPreparedSource =
-      if (source.directUrl.isNotBlank()) ProviderPreparedSource(playback = directPlayback(source)) else session(id, expectedRevision) { account ->
+      if (source.directUrl.isNotBlank()) ProviderPreparedSource(playback = directPlayback(source, identity)) else session(id, expectedRevision) { account ->
         val token = account.token
         when (id) {
             "torbox" -> when (val value = snapshotResolver(account).prepare(source, identity)) {
@@ -153,7 +153,8 @@ class ProviderHub internal constructor(private val credentials: ProviderCredenti
     fun searchEasynews(identity: PlaybackIdentity, expectedRevision: String? = null): List<ProviderFile> = session("easynews", expectedRevision) { account ->
         EasynewsProvider(sessionHttp("easynews", account)).search(account.token, account.username, identity)
     }
-    private fun directPlayback(source: SourceItem): ProviderPlayback {
+    private fun directPlayback(source: SourceItem, identity: PlaybackIdentity): ProviderPlayback {
+        SourceIdentityPolicy.selected(source, identity)
         val headers = source.requestHeaders
         require(headers.size <= 30) { "This direct source requires too many request headers." }
         val names = mutableSetOf<String>()

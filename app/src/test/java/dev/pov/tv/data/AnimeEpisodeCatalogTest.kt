@@ -130,12 +130,65 @@ class AnimeEpisodeCatalogTest {
         videos.put(JSONObject(videos.getJSONObject(0).toString()).put("imdbEpisode", 12))
         val result = AnimeEpisodeCatalogParser.parse(payload, title("8671"), canonical())
         assertTrue(result.groups.single().episodes.none { it.catalogEpisode == 1 })
-        assertEquals(2, result.missingMappings)
+        // Reject the original S2E12 claim too, even though the duplicate local row is already excluded.
+        assertTrue(result.groups.single().episodes.none { it.identity.episode == 12 })
+        assertEquals(3, result.missingMappings)
         val secondPayload = mappings.getJSONObject("8671")
         secondPayload.getJSONObject("meta").getJSONArray("videos").getJSONObject(1).put("imdbEpisode", 1)
         val sameCanonical = AnimeEpisodeCatalogParser.parse(secondPayload, title("8671"), canonical())
         assertTrue(sameCanonical.groups.single().episodes.none { it.identity.episode == 1 })
         assertEquals(2, sameCanonical.missingMappings)
+    }
+
+    @Test fun `a conflicting local claim cannot be hidden by a missing canonical episode`() {
+        val payload = mappings.getJSONObject("8671")
+        val videos = payload.getJSONObject("meta").getJSONArray("videos")
+        videos.put(JSONObject(videos.getJSONObject(0).toString()).put("imdbEpisode", 999))
+        val result = AnimeEpisodeCatalogParser.parse(payload, title("8671"), canonical())
+        assertEquals(2, result.missingMappings)
+        assertEquals((2..12).toList(), result.groups.single().episodes.map { it.catalogEpisode })
+    }
+
+    @Test fun `anime excludes conflicting canonical rows while identical canonical repeats are safe`() {
+        val canonical = canonical()
+        val seasonTwo = canonical.episodes.filter { it.season == 2 }
+        val canonicalEpisodes = seasonTwo + seasonTwo.first().copy(title = "Conflicting canonical episode") + seasonTwo[1]
+        val canonicalVideos = JSONArray()
+        canonicalEpisodes.forEach { episode ->
+            canonicalVideos.put(JSONObject().put("season", episode.season).put("episode", episode.episode)
+                .put("title", episode.title).put("released", episode.released))
+        }
+        val catalog = CatalogApi {
+            JSONObject().put("meta", JSONObject().put("id", canonical.imdbId).put("type", canonical.type)
+                .put("name", canonical.title).put("videos", canonicalVideos))
+        }
+        val api = AnimeCatalogApi(publicJson = { mappings.getJSONObject("8671") }, lookupId = { _, _, _ -> null },
+            canonicalDetails = catalog::detailsForAnime)
+        val result = api.details(title("8671"))
+
+        assertEquals(1, result.missingMappings)
+        assertEquals((2..12).toList(), result.groups.single().episodes.map { it.identity.episode })
+        assertEquals((1..12).toList(), catalog.details(canonical).episodes.map { it.episode })
+    }
+
+    @Test fun `multi-season entries order seasons numerically and put season zero after the main episodes`() {
+        val payload = mappings.getJSONObject("8671")
+        val meta = payload.getJSONObject("meta")
+        val videos = meta.getJSONArray("videos")
+        videos.getJSONObject(0).put("imdbSeason", 0).put("imdbEpisode", 7).remove("absoluteEpisode")
+        videos.getJSONObject(1).put("imdbSeason", 3).put("imdbEpisode", 1)
+        val shuffled = JSONArray()
+        for (index in videos.length() - 1 downTo 0) shuffled.put(videos.getJSONObject(index))
+        meta.put("videos", shuffled)
+        val result = AnimeEpisodeCatalogParser.parse(payload, title("8671"), canonical())
+
+        assertEquals(listOf(2, 3, 0), result.groups.map { it.season })
+        assertEquals((3..12).toList(), result.groups[0].episodes.map { it.catalogEpisode })
+        assertEquals(2, result.groups[1].episodes.single().catalogEpisode)
+        assertEquals(7, result.groups[2].episodes.single().identity.episode)
+        assertEquals(0, result.missingMappings)
+        assertEquals(result.groups.flatMap { group -> group.episodes.map { it.identity.season to it.identity.episode } },
+            result.media.episodes.map { it.season to it.episode })
     }
 
     @Test fun `missing mappings keep overview but show no substituted episodes and a useful message`() {

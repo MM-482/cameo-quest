@@ -1,65 +1,66 @@
 # Cameo for Android
 
-**Standalone app made by Mark Mateo. Based on the original POV Kodi add-on by [kodifitzwell](https://github.com/kodifitzwell/repo).**
+Standalone app made by Mark Mateo. Based on the original POV Kodi add-on. [kodifitzwell's POV project](https://github.com/kodifitzwell/repo)
 
-Cameo is the Android continuation of POV, with native interfaces for phones, foldables, tablets and Android TV. Kodi is not required. The current development version is **0.4.0-preview / code 7**, Android 8.0 or later. The launcher name is **Cameo**. Its existing Android package identifier is retained so an update can preserve an installed POV library and connections.
+Cameo brings POV to Android TV, phones, foldables and tablets as a standalone app. **0.4.5** (version code 13) brings a tvOS-inspired remote interface to Android TV and an iOS and iPadOS 27-inspired touch interface to phones and foldables. One APK runs on compatible Android 8.0 and later devices.
 
-This update ports desktop features from the supplied Cameo Windows 0.2.4 source and the available Mac 0.2.1 source. [The comparison and implementation ledger](docs/CAMEO_DESKTOP_ANDROID_PARITY.md) records the source evidence, Android adaptations and remaining boundaries. APKs, matching source and checksums are distributed through [GitHub releases](https://github.com/MM-482/pov-android-tv/releases); the versioned Cameo destination is [0.4.0-preview](https://github.com/MM-482/pov-android-tv/releases/tag/v0.4.0-preview).
+Bring your own media, compatible add-ons and optional service accounts. Cameo supplies no media, subscriptions or account credentials.
 
-[Setup](docs/INSTALL_0.4.0.md) · [Changes](docs/RELEASE_NOTES_0.4.0.md) · [Validation](docs/AUDIT_0.4.0.md) · [Privacy](docs/PRIVACY.md) · [Embedded VLC](docs/LIBVLC.md)
+[GitHub releases](https://github.com/MM-482/cameo-android/releases) � [Install and update](docs/INSTALL_0.4.5.md) � [0.4.5 release notes](docs/RELEASE_NOTES_0.4.5.md) � [Validation](docs/AUDIT_0.4.5.md) � [Privacy](docs/PRIVACY.md)
 
-## What is included
+## The 0.4.5 design
 
-- Native mobile navigation, touch controls, responsive cover/unfolded layouts, and five Cameo themes: **Glass, Cinema, Slate, Pearl and Aurora**. TV has five corresponding layouts. Previous POV themes migrate to Cameo; only the new themes appear in Appearance. Theme references and native captures are separate; reference images are used by the appearance picker, never as an interactive Home screen.
-- Local video and folder import through Android's document picker, explicit import of videos shared/opened from another app, cancellable folder scanning, direct stream opening, a local watchlist, and named playlists with reorder/remove/play-from-here actions.
-- Explicit direct-file downloads with a chosen save location, progress, cancellation, interrupted-job status, and completed-file playback. HLS/DASH manifests and error pages are rejected as offline movies. Existing nonempty documents are not silently overwritten. Keep Cameo open until transfers complete; restart does not resume a partial transfer.
-- Cinemeta movie/show discovery with genre selection, search and paging. Public metadata has a bounded offline cache with a stale-data notice. This cache does not contain offline videos or account pages.
-- Dedicated anime discovery, separate movies/series, exact seasons and episodes, Specials, and explicit account-list progress/status/score edits through AniList, MyAnimeList and Kitsu.
-- Playback through your own TorBox, Real-Debrid, AllDebrid, Premiumize, Offcloud, Debrid-Link, put.io or Easynews account. Named playback-account profiles can be switched independently. Seedr uses its eligible-plan WebDAV service.
-- Plex, Jellyfin, Emby and WebDAV connections, with exact file/edition selection and fresh account-bound playback resolution. Server folders follow the desktop source's 250-item request limit; this preview does not promise unlimited library pagination or server transcoding.
-- Multiple Stremio-compatible add-ons: install, refresh, enable/disable and remove manifests; browse supported catalogs; preserve exact custom media/episode identities; choose sources, quality and subtitle files. Unsupported required extras or external-only streams receive an explanation.
-- Existing Trakt linking, lists, Up Next and reporting, plus independent MDBList and Simkl support. Optional MDBList/Simkl automatic reporting starts Off and requires account-specific consent. Pending reports can be reviewed and discarded. Simkl watchlist removal is withheld where its API would also remove shared watch history.
-- Media3 or embedded VLC, chosen in Settings for the next video. Fullscreen and in-app mini use the same playback session. Integrated Stop, audio/subtitle selection, subtitle timing/appearance, speed, volume, sleep timer, chapters where available, playback details, explicit Up Next and Android picture-in-picture are included. PCM volume amplification remains engine/device dependent.
-- Explicit VLC Chromecast discovery and route selection for compatible unprotected sessions. Discovery is bounded and user initiated. Selecting a route is distinct from confirming receiver video; real receiver validation is recorded separately. This does not implement Apple's AirPlay protocol.
-- Independent launcher-icon choices and a deliberate, sanitized troubleshooting-report export. Reports are never uploaded automatically.
+| Movies on Hisense Android TV | The Mosquito Bowl on Galaxy Z Fold |
+| --- | --- |
+| <a href="https://github.com/user-attachments/assets/2cade2c4-6171-45ae-881d-7680740e551a"><img src="https://github.com/user-attachments/assets/2cade2c4-6171-45ae-881d-7680740e551a" width="510" alt="Hisense Movies catalog with The Mosquito Bowl, The Odyssey and more 2026 movie posters"></a> | <a href="https://github.com/user-attachments/assets/900cd7ce-b124-49d9-bedf-9e9166b4a3ef"><img src="https://github.com/user-attachments/assets/900cd7ce-b124-49d9-bedf-9e9166b4a3ef" width="210" alt="The Mosquito Bowl film detail and glass actions on the Galaxy Z Fold cover display"></a> |
 
-**Bring your own accounts and media access.** No owner login, subscription, password, account token, API key, Trakt Client ID or Simkl Client ID is supplied in the public build. Account adapter fixtures are controlled tests; they do not certify every private account, service plan, format, receiver or device. No subscriptions or media are supplied by Cameo.
+**Movies on the unfolded display**
 
-## App previews
+<a href="https://github.com/user-attachments/assets/356d4428-2bd3-489c-8b1e-f7c4a0b90c2b"><img src="https://github.com/user-attachments/assets/356d4428-2bd3-489c-8b1e-f7c4a0b90c2b" width="720" alt="Unfolded Movies catalog with The Mosquito Bowl, The Odyssey and other 2026 film posters"></a>
 
-These are controlled renders of Cameo's native Android views with public sample artwork and synthetic progress. They are app-canvas previews, not photographs or physical-device screenshots. The [validation record](docs/AUDIT_0.4.0.md) separately describes the real Sony and phone checks.
+[See all 24 images on GitHub](https://github.com/MM-482/cameo-android/releases/tag/v0.4.5#galaxy-z-fold-screenshots) · [Cast and crew](https://github.com/MM-482/cameo-android/releases/tag/v0.4.5#cast-and-crew) · [Hisense Android TV](https://github.com/MM-482/cameo-android/releases/tag/v0.4.5#hisense-android-tv-screenshots) · [Design gallery](docs/DESIGN_0.4.5.md)
 
-Mobile — Glass and Aurora:
+## Android TV
 
-<p><img src="docs/previews/0.4.0/mobile/01-glass-native-390x844.png" alt="Controlled native Glass mobile preview" width="240"> <img src="docs/previews/0.4.0/mobile/05-aurora-native-390x891.png" alt="Controlled native Aurora mobile preview" width="240"></p>
+A centered glass tab bar, artwork that follows remote focus and season tabs give browsing a tvOS feel. The player puts D-pad transport, scrub previews, track menus, scene browsing and Up Next on the timeline. Quick settings, the Library sidebar, profiles and a full-screen keyboard keep common tasks accessible from the remote. TV Search can also accept text from your phone's browser on the same local network.
 
-TV — Glass:
+TV appearances include After Hours, Print Edition, Signal, Marquee and Stillwater. Glass and Motion adds Clear, Frosted and High Contrast materials, reduced motion, navigation sounds and text controls.
 
-![Controlled native Cameo Glass TV preview](docs/previews/0.4.0/tv/01-glass-native-960x540.png)
+## Phones and foldables
 
-All five mobile previews: [Glass](docs/previews/0.4.0/mobile/01-glass-native-390x844.png) · [Cinema](docs/previews/0.4.0/mobile/02-cinema-native-390x891.png) · [Slate](docs/previews/0.4.0/mobile/03-slate-native-390x891.png) · [Pearl](docs/previews/0.4.0/mobile/04-pearl-native-390x891.png) · [Aurora](docs/previews/0.4.0/mobile/05-aurora-native-390x891.png).
+The touch interface uses one dark appearance with blue actions, an edge-to-edge featured carousel and glass tab bars. Swipe between browsing pages and each page keeps its poster rows within its own edges. The tab selection takes on a lens effect on supported Android versions. Search has a dedicated button. As the screen opens, more posters fit across the grid. In a wide, landscape window, the navigation bar moves to the side.
 
-All five TV previews: [Glass](docs/previews/0.4.0/tv/01-glass-native-960x540.png) · [Cinema](docs/previews/0.4.0/tv/02-cinema-native-960x540.png) · [Slate](docs/previews/0.4.0/tv/03-slate-native-960x540.png) · [Pearl](docs/previews/0.4.0/tv/04-pearl-native-960x540.png) · [Aurora](docs/previews/0.4.0/tv/05-aurora-native-960x540.png).
+Pull down at the top of a title page and the artwork stretches behind the status bar, then settles back when you release. Press Back to return from Settings to where you opened it, or from a browsing destination to Home. On Home, removing a Continue Watching poster closes the gap in that row. The row and heading collapse when you remove the last poster, and your resume point stays available.
 
-## Design references
+## What you can do
 
-[Five mobile concepts](design/cameo-mobile-concepts-2026-11-02/index.html) · [Five TV concepts](design/cameo-android-concepts-2026-11-02/index.html)
+- Browse movies, shows and anime, search by title or person, and save titles or follow releases. On phones and foldables, the Anime grid groups seasons under one show and keeps Series, Movies and Specials ready as their posters load. Recaps appear under Specials on TV and mobile.
+- Explore billed cast, character names and directors where the catalog provides them. Matched Wikidata entries open filmographies. **Photo credits** identifies headshots from TMDb and shows the creator, source and license for available Wikimedia Commons portraits.
+- Add local files and folders, open a stream URL, install compatible Stremio add-ons, and connect Plex, Jellyfin, Emby or WebDAV.
+- Connect TorBox, Real-Debrid, AllDebrid, Premiumize, Offcloud, Debrid-Link, put.io, Easynews or eligible Seedr plans. Switch saved playback accounts where supported.
+- Pick a source and file, or let Cameo rank a ready version. Play through Media3 or embedded LibVLC with track selection, subtitles, speed, a sleep timer and resumable playback. Cast through VLC or use picture-in-picture where supported.
+- Manage a watchlist, named playlists, explicit file downloads, a release calendar and personal channels. Link Trakt, MDBList or Simkl for supported list and tracking actions, and AniList, MyAnimeList or Kitsu for anime lists.
+- Set up household viewing profiles and approved titles for children, pair two devices for local library sync, or sync playback timing with one guest through Watch Together.
 
-The mobile target requested by the owner is a Z Fold 8. Runtime dimensions drive layout. Controlled logical viewports are separate from the real owner-operated fold recorded in the validation report; they do not establish a hardware specification or every possible window state. Generated concepts define the intended appearance. Dynamic titles, artwork, accessibility text size and system bars vary with real content and device settings; exact rendered comparisons belong in the validation record.
+See the [0.4.5 release notes](docs/RELEASE_NOTES_0.4.5.md) for the complete feature list and [setup](docs/INSTALL_0.4.5.md) for service and device requirements.
 
 ## Build from source
 
-Use Windows PowerShell in this project folder:
+From the project directory in PowerShell on Windows, run:
 
 ```powershell
-./scripts/bootstrap.ps1
-./scripts/build.ps1
+.\scripts\bootstrap.ps1
+.\scripts\build.ps1
 ```
 
-Bootstrap provisions verified local build tools. The build script compiles the app, runs its automated tests and Android lint, and records the build-output location in a private tooling file. The SDK, caches, machine paths, signing keys and installed account data are excluded from source packages. See [LibVLC build/source instructions](docs/LIBVLC.md) for the unchanged embedded native library and corresponding-source companion.
+The default build assembles a debug APK, runs unit tests and runs Android lint. Use the `assembleDistribution` Gradle task to build the universal, non-debuggable variant. Android in-place updates require the same signing identity as the installed app. The versioned source archive accompanies the published APK, and the LibVLC companion contains the native source inputs and build instructions. [LibVLC provenance and rebuilding](docs/LIBVLC.md)
 
-## Attribution and licenses
+## Credits and licenses
 
-Cameo's Android application source is distributed under GNU GPL version 3. Mark Mateo created this standalone adaptation; the original POV Kodi add-on is by kodifitzwell, who is not affiliated with this Android application. Original assets retain their attribution. Cameo's five launcher icons are carried over from the supplied desktop source. Current native theme text uses Inter, Instrument Serif and selected platform styles. Cormorant Garamond remains bundled for the retained historical renderer; its Premiere theme is no longer selectable. All three bundled font families retain their SIL Open Font Licenses. See [font notices](app/src/main/assets/FONT_NOTICES.md), [application notices](app/src/main/assets/NOTICE.txt), [LICENSE](LICENSE) and [VLC provenance](docs/LIBVLC.md).
+Cameo's Android source is distributed under GNU GPL version 3. Original POV assets retain their upstream credit. Cameo includes VideoLAN LibVLC, AndroidX Media3, ZXing, and the Inter, Instrument Serif and Cormorant Garamond font families. [License](LICENSE) � [Application notices](app/src/main/assets/NOTICE.txt) � [Font notices](app/src/main/assets/FONT_NOTICES.md)
 
-Historical 0.3.0 device results remain in [the earlier audit](docs/AUDIT_0.3.0.md). They are not proof that this 0.4.0 candidate passed a later physical-device run.
+> This product uses the TMDb API but is not endorsed or certified by TMDb.
+
+Cameo uses TMDb image links supplied by Cinemeta. [TMDb](https://www.themoviedb.org/)
+
+Cameo is an independent project and is not affiliated with, endorsed by or sponsored by Apple Inc. Apple, Apple TV, tvOS, iOS, iPadOS and Liquid Glass are Apple trademarks.

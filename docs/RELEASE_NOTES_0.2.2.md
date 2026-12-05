@@ -23,4 +23,4 @@ Languages depend on the chosen copy of a video. If it contains only one audio la
 
 The Sony's decoder reported an 8K HEVC copy at 7680×4320 as exceeding its capabilities during a frozen-picture/continuing-audio report. This guard addresses that reported incompatibility; it does not convert unsupported video or establish the cause of every possible freeze. Choose a compatible version when needed.
 
-This debug-signed sideload preview is approved for publication to [MM-482/pov-android-tv](https://github.com/MM-482/pov-android-tv) and the [v0.2.2-preview release](https://github.com/MM-482/pov-android-tv/releases/tag/v0.2.2-preview), with the signing and validation limits described above.
+This debug-signed sideload preview is approved for publication to [MM-482/cameo-android](https://github.com/MM-482/cameo-android) and the [v0.2.2-preview release](https://github.com/MM-482/cameo-android/releases/tag/v0.2.2-preview), with the signing and validation limits described above.

@@ -5,16 +5,16 @@ import androidx.media3.common.VideoSize
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 
-/** Set the incoming video geometry before PlayerView attaches its codec output. */
+/** Set the incoming video geometry before PlayerView attaches its output. */
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 internal object Media3VideoLayout {
     fun prime(view: PlayerView, size: VideoSize) {
         if (view.videoSurfaceView !is SurfaceView) return
         val ratio = if (size.width > 0 && size.height > 0)
             size.width * size.pixelWidthHeightRatio / size.height else 0f
-        // Identical to PlayerView.updateAspectRatio for an ordinary SurfaceView.
-        // Its setPlayer() attaches output BEFORE doing this, which otherwise
-        // resizes a newly attached codec surface on a fullscreen/mini handoff.
+        // PlayerView attaches its output before applying this ratio. A native
+        // track can also be temporarily unavailable during an output handoff,
+        // even though the player still knows the last video dimensions.
         view.findViewById<AspectRatioFrameLayout>(androidx.media3.ui.R.id.exo_content_frame)
             ?.setAspectRatio(ratio.takeIf { it.isFinite() && it > 0 } ?: 0f)
     }

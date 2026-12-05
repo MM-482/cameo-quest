@@ -29,20 +29,52 @@ import android.content.Context
 
 /**
  * Opt-in real-device audit using only the exact public Shaka DASH or IETF CELLAR MKV fixture.
- * Each mode accepts only its specific public URL. No account values are accepted or reported.
+ * Each mode accepts only its specific public URL or an explicitly owned loopback VLC fixture.
+ * No account values are accepted or reported.
  * This is a platform Instrumentation runner; it does not need AndroidX Test or JUnit.
  */
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 class PlaybackAuditInstrumentation : Instrumentation() {
     private var testUrl = PUBLIC_SAMPLE
     private var sourceFixtureMode = false
+    private var browseMetricsMode = false
+    private var browseCategoriesMode = false
     private var miniOnlyMode = false
     private var vlcMode = false
+    private var tvRemoteMode = false
+    private var tvRemoteCapture = false
+    private var localThumbnailAudit = false
+    private var ownedThumbnailMedia: Uri? = null
     private var featuresMode = false
     private var adaptiveFallbackMode = false
     private var counterDiagnostic = false
     private var expectedChoiceIndex = -2
-    private val expectedPublicUrl: String get() = if (vlcMode) PUBLIC_VLC_SAMPLE else PUBLIC_SAMPLE
+    private var localVlcFixtureUrl: String? = null
+    private var handoffStressMode = false
+    private var scrubStreamMode = false
+    private var playerPanelMode = false
+    private var av1CheckMode = false
+    private var pipCheckMode = false
+    private var pipEngineName: String? = null
+    private var holdMs = 10_000L
+    private var deliveryCheck = false
+    private var searchTilesMode = false
+    private var headlessMode = false
+    private var creditsMode = false
+    private var learnMode = false
+    private var learnKbit = 0
+    private var creditsImdb = "tt0319343"
+    private var sourceListMode = false
+    private var sourceListImdb: String? = null
+    private var sourceListName = ""
+    private var sourceListMinutes = 110
+    private var sourceListKbit = 37_300
+    private var av1Engine = "VLC"
+    private var scrubSubtitlesOff = false
+    private var signInPreviewMode = false
+    private var stressUrl: String? = null
+    private val expectedPublicUrl: String get() = if (vlcMode)
+        ownedThumbnailMedia?.toString() ?: localVlcFixtureUrl ?: PUBLIC_VLC_SAMPLE else PUBLIC_SAMPLE
     private val report = Bundle()
     private var stage = "initializing"
         set(value) {
@@ -124,12 +156,47 @@ class PlaybackAuditInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         sourceFixtureMode = arguments?.getString("audit_mode") == "source_choices"
+        browseMetricsMode = arguments?.getString("audit_mode") == "tv_browse_metrics"
+        browseCategoriesMode = arguments?.getString("audit_mode") == "tv_browse_categories"
         miniOnlyMode = arguments?.getString("audit_mode") == "mini_only"
-        vlcMode = arguments?.getString("audit_mode") == "vlc"
+        tvRemoteMode = arguments?.getString("audit_mode") == "tv_remote"
+        tvRemoteCapture = tvRemoteMode && arguments?.getString("capture_tv_audio") == "true"
+        localThumbnailAudit = tvRemoteMode && arguments?.getString("local_thumbnail_audit") == "true"
+        vlcMode = arguments?.getString("audit_mode") == "vlc" || tvRemoteMode
         featuresMode = arguments?.getString("audit_mode") == "features"
         adaptiveFallbackMode = arguments?.getString("audit_mode") == "adaptive_fallback"
         counterDiagnostic = arguments?.getString("counter_diagnostic") == "true"
         report.putBoolean("counter_diagnostic_mode", counterDiagnostic)
+        if (vlcMode) {
+            // Only the owned loopback fixture can replace the compiled public sample.
+            localVlcFixtureUrl = arguments?.getString("local_vlc_fixture")?.takeIf {
+                it.matches(Regex("""http://127\.0\.0\.1:[0-9]{1,5}/qa\.mkv"""))
+            }
+        }
+        handoffStressMode = arguments?.getString("audit_mode") == "handoff_stress"
+        scrubStreamMode = arguments?.getString("audit_mode") == "scrub_stream"
+        playerPanelMode = arguments?.getString("audit_mode") == "player_panel"
+        av1CheckMode = arguments?.getString("audit_mode") == "av1_check"
+        pipCheckMode = arguments?.getString("audit_mode") == "pip_check"
+        pipEngineName = arguments?.getString("pip_engine")
+        holdMs = arguments?.getString("hold_ms")?.toLongOrNull() ?: 10_000L
+        deliveryCheck = arguments?.getString("delivery_check") == "true"
+        searchTilesMode = arguments?.getString("audit_mode") == "search_tiles"
+        headlessMode = arguments?.getString("audit_mode") == "headless_check"
+        creditsMode = arguments?.getString("audit_mode") == "credits_check"
+        learnMode = arguments?.getString("audit_mode") == "learned_speed"
+        learnKbit = arguments?.getString("learn_kbit")?.toIntOrNull()?.coerceIn(0, 150_000) ?: 0
+        creditsImdb = arguments?.getString("credits_imdb")?.takeIf { it.matches(Regex("tt[0-9]{5,12}")) } ?: creditsImdb
+        sourceListMode = arguments?.getString("audit_mode") == "source_list"
+        sourceListImdb = arguments?.getString("source_imdb")?.takeIf { it.matches(Regex("tt[0-9]{5,12}")) }
+        sourceListName = arguments?.getString("source_name").orEmpty().take(80)
+        sourceListMinutes = arguments?.getString("source_minutes")?.toIntOrNull()?.coerceIn(1, 600) ?: 110
+        sourceListKbit = arguments?.getString("source_kbit")?.toIntOrNull()?.coerceIn(500, 150_000) ?: 37_300
+        av1Engine = arguments?.getString("av1_engine") ?: "VLC"
+        scrubSubtitlesOff = arguments?.getString("subtitles_off") == "true"
+        signInPreviewMode = arguments?.getString("audit_mode") == "signin_preview"
+        // A loopback stream without a file extension, like a debrid link. Nothing else may be played by this mode.
+        stressUrl = arguments?.getString("stress_url")?.takeIf { it.matches(Regex("""http://127\.0\.0\.1:[0-9]{1,5}/stream/[a-z0-9]{1,24}""")) }
         testUrl = arguments?.getString("test_url") ?: expectedPublicUrl
         start()
     }
@@ -138,7 +205,20 @@ class PlaybackAuditInstrumentation : Instrumentation() {
         super.onStart()
         var passed = false
         try {
-            if (sourceFixtureMode) auditSourceChoices() else if (vlcMode) auditVlc() else if (featuresMode) auditFeatures() else audit()
+            if (signInPreviewMode) auditSignInPages()
+            else if (handoffStressMode) auditHandoffStress()
+            else if (scrubStreamMode) auditScrubStream()
+            else if (playerPanelMode) auditPlayerPanel()
+            else if (av1CheckMode) auditAv1()
+            else if (pipCheckMode) auditPip()
+            else if (searchTilesMode) auditSearchTiles()
+            else if (headlessMode) auditHeadless()
+            else if (creditsMode) auditCredits()
+            else if (learnMode) auditLearnedSpeed()
+            else if (sourceListMode) auditSourceList()
+            else if (browseMetricsMode) auditTvBrowsing() else if (browseCategoriesMode) auditTvCategoryFeeds()
+            else if (sourceFixtureMode) auditSourceChoices()
+            else if (vlcMode) auditVlc() else if (featuresMode) auditFeatures() else audit()
             passed = true
         } catch (failure: Throwable) {
             report.putString("error_stage", stage)
@@ -187,7 +267,8 @@ class PlaybackAuditInstrumentation : Instrumentation() {
                     auditPlayer?.removeAnalyticsListener(media3FrameObserver)
                     if (InAppPlaybackSession.currentPlayer === ownedPlayer && ownedPlayer != null) InAppPlaybackSession.stop()
                     fullscreen?.takeUnless { it.isFinishing || it.isDestroyed }?.finish()
-                    if (sourceFixtureMode || vlcMode || featuresMode) main?.takeUnless { it.isFinishing || it.isDestroyed }?.finish()
+                    if (browseMetricsMode || browseCategoriesMode || sourceFixtureMode || vlcMode || featuresMode || handoffStressMode || signInPreviewMode || scrubStreamMode || playerPanelMode || searchTilesMode || sourceListMode || av1CheckMode || pipCheckMode)
+                        main?.takeUnless { it.isFinishing || it.isDestroyed }?.finish()
                     restorePlaybackPreferences()
                     if (hiddenSnapshotTaken) {
                         val preferences = targetContext.getSharedPreferences("playback", 0)
@@ -200,6 +281,7 @@ class PlaybackAuditInstrumentation : Instrumentation() {
                     }
                 }
                 subtitleFixture?.delete()
+                ownedThumbnailMedia?.let { targetContext.contentResolver.delete(it, null, null) }
                 waitForIdleSync()
                 val unchanged = onMain {
                     targetContext.getSharedPreferences("playback", 0).getString("recent", null) == originalRecent
@@ -412,7 +494,7 @@ class PlaybackAuditInstrumentation : Instrumentation() {
         revealControls(fullscreen!!)
         await("unified_controller_geometry", 3_000) { validControllerGeometry(playerView) }
         report.putBoolean("all_actions_in_bottom_controller_bounds", true)
-        report.putBoolean("compact_controller_height_within_120_to_135_dp", true)
+        report.putBoolean("compact_controller_rows_fit_below_timeline", true)
         report.putInt("compact_controller_height_dp", onMain {
             (playerView.findViewById<View>(R.id.pov_bottom_scrim).height / targetContext.resources.displayMetrics.density).toInt()
         })
@@ -500,8 +582,7 @@ class PlaybackAuditInstrumentation : Instrumentation() {
         onMain { recordMedia3Decoder("before_mini") }
         val beforeBrowse = onMain { auditPlayer!!.currentPosition }
         val framesBeforeBrowse = onMain { renderedVideoFrames() }
-        onMain { fullscreen!!.onBackPressed() }
-        waitForIdleSync()
+        browseFromFullscreen(fullscreen!!)
         await("mini_view_attached_same_player", 5_000) {
             InAppPlaybackSession.playerOrNull === auditPlayer &&
                 descendants(main!!.findViewById(android.R.id.content)).filterIsInstance<PlayerView>()
@@ -538,8 +619,7 @@ class PlaybackAuditInstrumentation : Instrumentation() {
         val pausedAt = awaitPausedClock(auditPlayer!!)
         report.putLong("pause_settle_position_delta_ms", pausedAt - immediatePausePosition)
         stage = "paused_browse_handoff"
-        onMain { fullscreen!!.onBackPressed() }
-        waitForIdleSync()
+        browseFromFullscreen(fullscreen!!)
         await("paused_mini_view_attached", 5_000) {
             descendants(main!!.findViewById(android.R.id.content)).filterIsInstance<PlayerView>()
                 .any { it.player === auditPlayer }
@@ -592,12 +672,18 @@ class PlaybackAuditInstrumentation : Instrumentation() {
     /** Uses only the exact public URL, guest browsing, an untracked source key, and an owned SRT. */
     private fun auditVlc() {
         stage = "vlc_public_sample_validation"
-        checkAudit(testUrl == PUBLIC_VLC_SAMPLE)
-        report.putBoolean("verified_public_sample", true)
+        checkAudit(testUrl == expectedPublicUrl)
+        if (tvRemoteMode) checkAudit((localVlcFixtureUrl != null || localThumbnailAudit) && CameoDevice.isTelevision(targetContext))
+        report.putBoolean("verified_public_sample", testUrl == PUBLIC_VLC_SAMPLE)
+        report.putBoolean("verified_local_vlc_fixture", localVlcFixtureUrl != null)
         report.putBoolean("native_fixture_is_progressive_multitrack", true)
         originalRecent = onMain { targetContext.getSharedPreferences("playback", 0).getString("recent", null) }
         checkAudit(onMain { !InAppPlaybackSession.hasActive() })
         onMain { selectAuditEngine(PlaybackEngine.VLC) }
+        if (localThumbnailAudit) {
+            installThumbnailFixture()
+            testUrl = expectedPublicUrl
+        }
         main = startActivitySync(Intent(targetContext, MainActivity::class.java)
             .putExtra("playback_audit_preview", true)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) as MainActivity
@@ -627,6 +713,10 @@ class PlaybackAuditInstrumentation : Instrumentation() {
         val playerView = onMain { playerViewFor(fullscreen!!) }
         verifyPublicVideoMotion("vlc_fullscreen", fullscreen!!, playerView, false, onMain { renderedVideoFrames() })
         report.putLong("vlc_displayed_picture_count", onMain { vlcAuditPlayer!!.renderedOutputFrames })
+        if (tvRemoteMode) {
+            auditTvRemotePlayback(fullscreen!!, playerView, vlcAuditPlayer!!)
+            return
+        }
 
         val counts = onMain {
             val tracks = vlcAuditPlayer!!.currentTracks
@@ -684,8 +774,7 @@ class PlaybackAuditInstrumentation : Instrumentation() {
         stage = "vlc_browse_handoff"
         val beforeBrowse = onMain { vlcAuditPlayer!!.currentPosition }
         val framesBeforeBrowse = onMain { renderedVideoFrames() }
-        onMain { fullscreen!!.onBackPressed() }
-        waitForIdleSync()
+        browseFromFullscreen(fullscreen!!)
         await("vlc_mini_attached_same_session", 6_000) {
             InAppPlaybackSession.currentPlayer === vlcAuditPlayer &&
                 descendants(main!!.findViewById(android.R.id.content)).filterIsInstance<PlayerView>().any { it.player === vlcAuditPlayer }
@@ -704,8 +793,7 @@ class PlaybackAuditInstrumentation : Instrumentation() {
 
         onMain { vlcAuditPlayer!!.pause() }
         val pausedAt = awaitPausedClock(vlcAuditPlayer!!)
-        onMain { fullscreen!!.onBackPressed() }
-        waitForIdleSync()
+        browseFromFullscreen(fullscreen!!)
         await("vlc_paused_mini_attached", 6_000) { firstMiniPlayerView?.player === vlcAuditPlayer }
         SystemClock.sleep(600)
         val miniDelta = onMain { vlcAuditPlayer!!.currentPosition - pausedAt }
@@ -732,6 +820,1055 @@ class PlaybackAuditInstrumentation : Instrumentation() {
         report.putBoolean("vlc_visible_stop_releases_session", true)
     }
 
+    /**
+     * Plays a 1080p loopback stream with dense styled subtitles through VLC, moves it between full screen and
+     * the mini-player four times, then runs it at 1.75x. Each stage must display new pictures, not only audio.
+     */
+    private fun auditHandoffStress() {
+        stage = "stress_setup"
+        val url = stressUrl
+        checkAudit(url != null && CameoDevice.isTelevision(targetContext))
+        originalRecent = onMain { targetContext.getSharedPreferences("playback", 0).getString("recent", null) }
+        checkAudit(onMain { !InAppPlaybackSession.hasActive() })
+        onMain { selectAuditEngine(PlaybackEngine.VLC) }
+        main = startActivitySync(Intent(targetContext, MainActivity::class.java)
+            .putExtra("playback_audit_preview", true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) as MainActivity
+        waitForIdleSync()
+        stage = "stress_open"
+        fullscreen = startActivitySync(Intent(targetContext, PlayerActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("url", url).putExtra("title", "Handoff stress audit")
+            .putExtra("key", "").putExtra("playWhenReady", false)) as PlayerActivity
+        waitForIdleSync()
+        val player = onMain { InAppPlaybackSession.currentPlayer as? LibVlcPlayer }
+        checkAudit(player != null)
+        vlcAuditPlayer = player
+        val current = requireNotNull(player)
+        onMain { current.volume = 0f }
+        await("stress_ready", 40_000) { current.playbackState == Player.STATE_READY }
+        onMain { current.play() }
+        await("stress_first_pictures", 20_000) { current.isPlaying && current.renderedOutputFrames > 24 }
+        report.putBoolean("stress_text_track_selected", onMain {
+            current.currentTracks.groups.any { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.isSelected }
+        })
+        captureStress("stress-fullscreen-0.png")
+
+        /** Pictures shown per second over [seconds], with the clock's own progress for comparison. */
+        fun rate(name: String, seconds: Long) {
+            val (position, frames) = onMain { current.currentPosition to current.renderedOutputFrames }
+            SystemClock.sleep(seconds * 1000)
+            val (positionAfter, framesAfter) = onMain { current.currentPosition to current.renderedOutputFrames }
+            report.putLong("${name}_pictures_per_10s", (framesAfter - frames) * 10 / seconds)
+            report.putLong("${name}_clock_ms_per_10s", (positionAfter - position) * 10 / seconds)
+        }
+        fun subtitles(on: Boolean) {
+            onMain {
+                current.trackSelectionParameters = current.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, !on).build()
+            }
+            SystemClock.sleep(1_500)
+        }
+        fun firstPicture(name: String) {
+            val before = onMain { current.renderedOutputFrames }
+            val started = SystemClock.elapsedRealtime()
+            await(name, 12_000) { current.renderedOutputFrames >= before + 3 }
+            report.putLong("${name}_ms", SystemClock.elapsedRealtime() - started)
+        }
+
+        stage = "stress_rates"
+        rate("stress_1x_subtitles", 8)
+        subtitles(false)
+        rate("stress_1x_no_subtitles", 8)
+        subtitles(true)
+
+        for (cycle in 1..3) {
+            stage = "stress_to_mini_$cycle"
+            browseFromFullscreen(requireNotNull(fullscreen))
+            await("stress_mini_attached_$cycle", 6_000) {
+                InAppPlaybackSession.currentPlayer === current &&
+                    descendants(main!!.findViewById(android.R.id.content)).filterIsInstance<PlayerView>().any { it.player === current }
+            }
+            captureStress("stress-mini-$cycle-early.png")
+            firstPicture("stress_mini_first_picture_$cycle")
+            captureStress("stress-mini-$cycle.png")
+            stage = "stress_to_fullscreen_$cycle"
+            fullscreen = pressNowPlayingToReturnToFullscreen()
+            await("stress_fullscreen_owner_$cycle", 5_000) {
+                playerViewFor(fullscreen!!).player === current && InAppPlaybackSession.currentPlayer === current
+            }
+            captureStress("stress-fullscreen-$cycle-early.png")
+            firstPicture("stress_fullscreen_first_picture_$cycle")
+            captureStress("stress-fullscreen-$cycle.png")
+        }
+
+        stage = "stress_speed"
+        fun textSelected() = onMain {
+            current.currentTracks.groups.any { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.isSelected }
+        }
+        onMain { current.setPlaybackSpeed(1.75f) }
+        // The guard waits for the speed to settle, then needs two starved seconds before it acts.
+        await("stress_speed_guard", 9_000) { current.subtitlesPausedForSpeed }
+        report.putBoolean("stress_speed_subtitles_paused", true)
+        SystemClock.sleep(1_400) // the full-screen player polls for the notice once a second
+        captureStress("stress-speed-notice.png")
+        rate("stress_175x_guarded", 10)
+        captureStress("stress-speed.png")
+        report.putBoolean("stress_speed_still_paused", onMain { current.subtitlesPausedForSpeed })
+        onMain { current.setPlaybackSpeed(1f) }
+        SystemClock.sleep(1_500)
+        report.putBoolean("stress_subtitles_back_at_1x", !onMain { current.subtitlesPausedForSpeed } && textSelected())
+        // 1.75x of 24 fps is 420 pictures in 10 s; a frozen picture shows a small fraction of that.
+        checkAudit(report.getLong("stress_175x_guarded_pictures_per_10s") >= 300)
+        checkAudit(report.getBoolean("stress_speed_still_paused") && report.getBoolean("stress_subtitles_back_at_1x"))
+        report.putBoolean("stress_measurements_complete", true)
+    }
+
+    /**
+     * Plays the loopback AV1 clip with the chosen engine preference. With VLC, the player should move the video
+     * to Media3 by itself; either way the report names the engine and decoder that end up playing, the time to the
+     * first picture and the pictures per second. The opening uses a full-HD public background (no identity, so no
+     * history is written) and is captured while it shows.
+     */
+    private fun auditAv1() {
+        stage = "av1_setup"
+        val url = stressUrl
+        checkAudit(url != null && CameoDevice.isTelevision(targetContext))
+        originalRecent = onMain { targetContext.getSharedPreferences("playback", 0).getString("recent", null) }
+        checkAudit(onMain { !InAppPlaybackSession.hasActive() })
+        onMain { selectAuditEngine(if (av1Engine == "MEDIA3") PlaybackEngine.MEDIA3 else PlaybackEngine.VLC) }
+        main = startActivitySync(Intent(targetContext, MainActivity::class.java)
+            .putExtra("playback_audit_preview", true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) as MainActivity
+        waitForIdleSync()
+        val decoders = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val decoderWatch = object : AnalyticsListener {
+            override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String,
+                initializedTimestampMs: Long, initializationDurationMs: Long) { decoders += decoderName }
+        }
+        // What the device has learned about its connection belongs to the viewer: the check puts it back afterwards.
+        val speedStore = targetContext.getSharedPreferences("cameo_delivery_speed", 0)
+        val speedBefore = onMain { Triple(speedStore.getInt("starved_kbit", 0), speedStore.getLong("starved_at", 0L), speedStore.getInt("carried_kbit", 0)) }
+        var deliveryNoticedAt = -1L
+        val opened = SystemClock.elapsedRealtime()
+        fullscreen = startActivitySync(Intent(targetContext, PlayerActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("delivery_audit", deliveryCheck)
+            .putExtra("url", url).putExtra("title", "AV1 check")
+            .putExtra("playback_artwork", "https://images.metahub.space/background/medium/tt0111161/img")
+            .putExtra("key", "").putExtra("playWhenReady", true)) as PlayerActivity
+        SystemClock.sleep(1_800)
+        captureStress("av1-opening.png")
+        fun frames(player: Player?): Long = when (player) {
+            is LibVlcPlayer -> player.renderedOutputFrames
+            is androidx.media3.exoplayer.ExoPlayer -> player.videoDecoderCounters?.renderedOutputBufferCount?.toLong() ?: 0L
+            else -> 0L
+        }
+        var watched: Player? = null
+        var firstPicture = -1L
+        val deadline = SystemClock.elapsedRealtime() + 45_000
+        stage = "av1_first_picture"
+        while (SystemClock.elapsedRealtime() < deadline) {
+            val (current, count) = onMain { InAppPlaybackSession.currentPlayer to frames(InAppPlaybackSession.currentPlayer) }
+            if (current !== watched && current is androidx.media3.exoplayer.ExoPlayer) onMain { current.addAnalyticsListener(decoderWatch) }
+            watched = current
+            val switchedOrSettled = av1Engine == "MEDIA3" || current is androidx.media3.exoplayer.ExoPlayer ||
+                SystemClock.elapsedRealtime() - opened > 20_000
+            if (count > 3 && switchedOrSettled) { firstPicture = SystemClock.elapsedRealtime() - opened; break }
+            SystemClock.sleep(100)
+        }
+        report.putLong("av1_first_picture_ms", firstPicture)
+        report.putString("av1_engine_playing", onMain { InAppPlaybackSession.engine.name })
+        checkAudit(firstPicture >= 0)
+        SystemClock.sleep(3_000)
+        val (before, at) = onMain { frames(InAppPlaybackSession.currentPlayer) to SystemClock.elapsedRealtime() }
+        val placeBefore = onMain { InAppPlaybackSession.currentPlayer?.currentPosition ?: -1L }
+        // A longer hold (hold_ms) shows freezes: the video's own clock is compared with the real one every second.
+        val hold = holdMs.coerceIn(10_000L, 180_000L)
+        var stalls = 0
+        var longestStall = 0L
+        var lastPlace = placeBefore
+        var lastMoved = SystemClock.elapsedRealtime()
+        var stalled = false
+        val holdEnd = SystemClock.elapsedRealtime() + hold
+        while (SystemClock.elapsedRealtime() < holdEnd) {
+            SystemClock.sleep(250)
+            val place = onMain { InAppPlaybackSession.currentPlayer?.currentPosition ?: -1L }
+            val now = SystemClock.elapsedRealtime()
+            if (place != lastPlace) {
+                if (stalled) longestStall = maxOf(longestStall, now - lastMoved)
+                stalled = false; lastPlace = place; lastMoved = now
+            } else if (!stalled && now - lastMoved > 900) { stalled = true; stalls++ }
+            if (deliveryCheck && deliveryNoticedAt < 0 && onMain { speedStore.getLong("starved_at", 0L) } != speedBefore.second) {
+                deliveryNoticedAt = now - opened
+                report.putLong("delivery_noticed_after_ms", deliveryNoticedAt)
+                report.putLong("delivery_learned_kbit", onMain { speedStore.getInt("starved_kbit", 0) }.toLong())
+                SystemClock.sleep(1_500)
+                captureStress("delivery-sheet.png")
+            }
+        }
+        if (deliveryCheck) {
+            report.putBoolean("delivery_noticed", deliveryNoticedAt >= 0)
+            onMain {
+                val edit = speedStore.edit().clear()
+                if (speedBefore.first > 0) edit.putInt("starved_kbit", speedBefore.first).putLong("starved_at", speedBefore.second)
+                if (speedBefore.third > 0) edit.putInt("carried_kbit", speedBefore.third)
+                edit.commit()
+            }
+            report.putBoolean("delivery_store_restored", onMain {
+                speedStore.getInt("starved_kbit", 0) == speedBefore.first && speedStore.getLong("starved_at", 0L) == speedBefore.second
+            })
+        }
+        val (after, end) = onMain { frames(InAppPlaybackSession.currentPlayer) to SystemClock.elapsedRealtime() }
+        val placeAfter = onMain { InAppPlaybackSession.currentPlayer?.currentPosition ?: -1L }
+        report.putLong("av1_pictures_per_10s", (after - before) * 10_000 / (end - at).coerceAtLeast(1))
+        report.putLong("av1_hold_ms", end - at)
+        report.putLong("av1_media_ms_played", placeAfter - placeBefore)
+        report.putLong("av1_media_per_mille_of_real_time", (placeAfter - placeBefore) * 1000 / (end - at).coerceAtLeast(1))
+        report.putLong("av1_stalls", stalls.toLong())
+        report.putLong("av1_longest_stall_ms", longestStall)
+        report.putString("av1_decoders", decoders.joinToString(","))
+        report.putString("av1_video_codec", onMain {
+            (InAppPlaybackSession.currentPlayer as? LibVlcPlayer)?.videoCodec
+                ?: (InAppPlaybackSession.currentPlayer as? androidx.media3.exoplayer.ExoPlayer)?.videoFormat?.sampleMimeType ?: "?"
+        })
+        report.putLong("av1_position_ms", onMain { InAppPlaybackSession.currentPlayer?.currentPosition ?: -1L })
+        captureStress("av1-playing.png")
+        onMain { (InAppPlaybackSession.currentPlayer as? androidx.media3.exoplayer.ExoPlayer)?.removeAnalyticsListener(decoderWatch) }
+        // The player may have reopened itself in Media3 as a new screen: stop the video and close every player screen.
+        onMain { InAppPlaybackSession.stop() }
+        targetContext.startActivity(Intent(targetContext, MainActivity::class.java)
+            .putExtra("playback_audit_preview", true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        SystemClock.sleep(1_500)
+        report.putBoolean("av1_measurements_complete", true)
+    }
+
+    /**
+     * Plays the loopback clip (no identity, so no history is written), leaves the player with Back as a viewer
+     * would, and captures Home with the video in its picture-in-picture window.
+     */
+    private fun auditPip() {
+        stage = "pip_setup"
+        val url = stressUrl
+        checkAudit(url != null && CameoDevice.isTelevision(targetContext))
+        originalRecent = onMain { targetContext.getSharedPreferences("playback", 0).getString("recent", null) }
+        checkAudit(onMain { !InAppPlaybackSession.hasActive() })
+        // Either engine: the picture's rounded corners depend on how each one puts its video on screen.
+        val pipEngine = if (pipEngineName == "VLC") PlaybackEngine.VLC else PlaybackEngine.MEDIA3
+        onMain { selectAuditEngine(pipEngine) }
+        main = startActivitySync(Intent(targetContext, MainActivity::class.java)
+            .putExtra("playback_audit_preview", true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) as MainActivity
+        waitForIdleSync()
+        val player = startActivitySync(Intent(targetContext, PlayerActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("url", url).putExtra("title", "Picture in picture check")
+            .putExtra("playback_artwork", "https://images.metahub.space/background/medium/tt0111161/img")
+            .putExtra("key", "").putExtra("playWhenReady", true)) as PlayerActivity
+        fullscreen = player
+        stage = "pip_playing"
+        val deadline = SystemClock.elapsedRealtime() + 30_000
+        while (SystemClock.elapsedRealtime() < deadline && onMain { InAppPlaybackSession.currentPlayer?.isPlaying != true }) SystemClock.sleep(200)
+        checkAudit(onMain { InAppPlaybackSession.currentPlayer?.isPlaying == true })
+        SystemClock.sleep(2_000)
+        stage = "pip_browse"
+        // The first Back may only hide the controls; the next leaves the player for browsing.
+        repeat(2) {
+            onMain { if (!player.isFinishing && !player.isDestroyed) player.onBackPressed() }
+            SystemClock.sleep(1_200)
+        }
+        SystemClock.sleep(2_500)
+        report.putBoolean("pip_shown", onMain {
+            main?.window?.decorView?.findViewWithTag<android.view.View>("cameo-tv:pip")?.isShown == true
+        })
+        captureStress("pip.png")
+        // With focus the picture shows the kit's three controls; Right moves to the next one (nothing is pressed).
+        val picture = onMain { main?.window?.decorView?.findViewWithTag<android.view.View>("return-to-video") }
+        if (picture != null) {
+            onMain { picture.requestFocus() }
+            SystemClock.sleep(900)
+            report.putBoolean("pip_controls_shown", onMain {
+                picture.findViewWithTag<android.view.View>("cameo-tv:pip-controls")?.isShown == true
+            })
+            captureStress("pip-focused.png")
+            injectKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+            SystemClock.sleep(700)
+            captureStress("pip-move.png")
+        }
+        report.putBoolean("pip_measurements_complete", true)
+    }
+
+    /** Opens the tvOS player panel with the real remote: Info, then Chapters (with pictures), capturing each. */
+    private fun auditPlayerPanel() {
+        stage = "panel_setup"
+        val url = stressUrl
+        checkAudit(url != null && CameoDevice.isTelevision(targetContext))
+        originalRecent = onMain { targetContext.getSharedPreferences("playback", 0).getString("recent", null) }
+        checkAudit(onMain { !InAppPlaybackSession.hasActive() })
+        onMain {
+            selectAuditEngine(PlaybackEngine.VLC)
+            // The clip's subtitles must show for this check; the viewer's own switch is put back with the engine.
+            PlaybackPreferences(targetContext).subtitlesOff = false
+        }
+        main = startActivitySync(Intent(targetContext, MainActivity::class.java)
+            .putExtra("playback_audit_preview", true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) as MainActivity
+        waitForIdleSync()
+        fullscreen = startActivitySync(Intent(targetContext, PlayerActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("url", url).putExtra("title", "Player panel audit")
+            // A public title's cast for InSight to show over the check's clip; it is used for nothing else.
+            .putExtra("insight_audit", "tt0111161").putExtra("insight_audit_title", "The Shawshank Redemption")
+            .putExtra("key", "").putExtra("playWhenReady", false)) as PlayerActivity
+        waitForIdleSync()
+        val current = requireNotNull(onMain { InAppPlaybackSession.currentPlayer as? LibVlcPlayer })
+        vlcAuditPlayer = current
+        onMain { current.volume = 0f }
+        await("panel_ready", 40_000) { current.playbackState == Player.STATE_READY }
+        onMain { current.play() }
+        await("panel_pictures", 20_000) { current.isPlaying && current.renderedOutputFrames > 24 }
+        SystemClock.sleep(2_000)
+        val view = playerViewFor(requireNotNull(fullscreen))
+        // The clip's subtitles without the controls, then with them: with them up the captions move above them.
+        onMain { view.hideController() }
+        SystemClock.sleep(1_500)
+        captureStress("subtitles-plain.png")
+        onMain { view.showController() }
+        SystemClock.sleep(2_000)
+        captureStress("subtitles-controls.png")
+        report.putInt("subtitle_lift_px", onMain { -(view.findViewWithTag<View>("pov_vlc_subtitle_surface")?.translationY?.toInt() ?: 0) })
+        onMain {
+            val surface = view.findViewWithTag<View>("pov_vlc_subtitle_surface")
+            val heading = view.findViewById<View>(R.id.cameo_player_tv_heading)
+            val place = IntArray(2)
+            report.putBoolean("subtitle_surface_found", surface != null)
+            report.putInt("subtitle_surface_height", surface?.height ?: -1)
+            report.putBoolean("subtitle_surface_in_frame", surface?.parent === view.findViewById<View>(androidx.media3.ui.R.id.exo_content_frame))
+            report.putBoolean("subtitle_dock_shown", heading?.isShown == true)
+            heading?.getLocationInWindow(place)
+            report.putInt("subtitle_dock_top", place[1])
+            report.putBoolean("subtitle_controls_visible", view.isControllerFullyVisible)
+        }
+        // For use inside await(), whose test already runs on the main thread.
+        fun focusedNow() = (requireNotNull(fullscreen).currentFocus?.tag as? String).orEmpty()
+        fun focusedTag() = onMain { focusedNow() }
+        val info = view.findViewById<View>(R.id.pov_player_info)
+        onMain { view.showController(); info.requestFocus() }
+        await("panel_info_focused", 4_000) { info.isFocused }
+        injectKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        fun panel(): View? = view.findViewWithTag("cameo-tv:player-panel")
+        await("panel_open", 4_000) { panel()?.isShown == true }
+        SystemClock.sleep(1_500)
+        captureStress("panel-info.png")
+        report.putBoolean("panel_info_open", true)
+        // The Info tab holds two stacked buttons: Down passes the second before it returns to the tab.
+        injectKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        SystemClock.sleep(500)
+        if (!onMain { info.isFocused }) {
+            captureStress("panel-info-second.png")
+            injectKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        }
+        await("panel_back_to_tab", 3_000) { info.isFocused }
+        injectKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        val insightTab = view.findViewById<View>(R.id.cameo_player_insight)
+        if (onMain { insightTab.isShown }) {
+            // Once the cast is listed its first face takes the remote, so either the tab or a face has it.
+            await("panel_insight_tab", 12_000) { insightTab.isFocused || focusedNow().startsWith("cameo-tv:insight-person:") }
+            SystemClock.sleep(7_000)
+            captureStress("panel-insight.png")
+            report.putBoolean("panel_insight_shown", true)
+            if (!onMain { insightTab.isFocused }) {
+                injectKey(KeyEvent.KEYCODE_DPAD_DOWN)
+                await("panel_insight_back", 4_000) { insightTab.isFocused }
+            }
+            injectKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        }
+        val chapters = view.findViewById<View>(R.id.pov_player_chapters)
+        await("panel_chapters_tab", 3_000) { chapters.isFocused }
+        SystemClock.sleep(6_000)
+        captureStress("panel-chapters.png")
+        report.putBoolean("panel_switched_to_chapters", onMain { panel()?.findViewWithTag<View>("cameo-tv:panel-chapter:0") != null })
+        injectKey(KeyEvent.KEYCODE_BACK)
+        await("panel_closed", 3_000) { panel()?.isShown != true }
+        report.putBoolean("panel_closed_by_back", true)
+        // The cast strip that rises while the video is paused.
+        stage = "panel_insight_paused"
+        onMain { current.pause() }
+        SystemClock.sleep(5_000)
+        captureStress("insight-paused.png")
+        onMain { current.play() }
+        SystemClock.sleep(2_500)
+        // The card that follows a film, and the video stepping into its corner behind it.
+        stage = "panel_up_next"
+        onMain { view.hideController(); requireNotNull(fullscreen).auditShowUpNext(true) }
+        SystemClock.sleep(3_000)
+        captureStress("upnext.png")
+        injectKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        SystemClock.sleep(1_200)
+        captureStress("upnext-second.png")
+        onMain { requireNotNull(fullscreen).auditShowUpNext(false) }
+        SystemClock.sleep(1_000)
+        report.putBoolean("panel_up_next_shown", true)
+        // InSight again: choose the first person, then one of the titles they are also in. Selecting it opens that
+        // title's page while this video carries on in the small player.
+        stage = "panel_also_with"
+        if (onMain { insightTab.isShown }) {
+            onMain { view.showController(); insightTab.requestFocus() }
+            SystemClock.sleep(1_500)
+            // Select on the tab opens its panel; the cast then takes the remote by itself.
+            if (onMain { insightTab.isFocused }) injectKey(KeyEvent.KEYCODE_DPAD_CENTER)
+            await("also_person", 15_000) { focusedNow().startsWith("cameo-tv:insight-person:") }
+            SystemClock.sleep(800)
+            injectKey(KeyEvent.KEYCODE_DPAD_CENTER)
+            await("also_titles", 25_000) { view.findViewWithTag<View>("cameo-tv:player-panel")?.let { panel ->
+                fun find(node: View): Boolean = (node.tag as? String)?.startsWith("cameo-tv:insight-title:") == true ||
+                    (node is ViewGroup && (0 until node.childCount).any { find(node.getChildAt(it)) })
+                find(panel)
+            } == true }
+            SystemClock.sleep(2_500)
+            injectKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            SystemClock.sleep(1_200)
+            captureStress("also-with.png")
+            val chosen = focusedTag()
+            report.putBoolean("also_with_title_focused", chosen.startsWith("cameo-tv:insight-title:"))
+            if (chosen.startsWith("cameo-tv:insight-title:")) {
+                injectKey(KeyEvent.KEYCODE_DPAD_CENTER)
+                SystemClock.sleep(7_000)
+                captureStress("also-with-opened.png")
+                report.putBoolean("also_with_player_left", onMain { requireNotNull(fullscreen).isFinishing || requireNotNull(fullscreen).isDestroyed })
+                report.putBoolean("also_with_video_still_playing", onMain { InAppPlaybackSession.currentPlayer?.isPlaying == true })
+            }
+        }
+        checkAudit(report.getBoolean("panel_switched_to_chapters"))
+    }
+
+    /**
+     * No screen at all: reports the connection speed Cameo has learned and, when learn_kbit is given, first stores
+     * that speed as measured now. This is the one check that leaves something behind on purpose: it is how a speed
+     * the owner asked for is set on a build that cannot be reached with run-as.
+     */
+    private fun auditLearnedSpeed() {
+        stage = "learned_speed"
+        originalRecent = onMain { targetContext.getSharedPreferences("playback", 0).getString("recent", null) }
+        val store = targetContext.getSharedPreferences("cameo_delivery_speed", 0)
+        if (learnKbit > 0) {
+            checkAudit(store.edit().putInt("starved_kbit", learnKbit).putLong("starved_at", System.currentTimeMillis())
+                .remove("carried_kbit").commit())
+            report.putBoolean("learned_speed_stored", true)
+        }
+        val learned = CameoDeliverySpeed.learned(targetContext)
+        report.putInt("learned_starved_kbit", learned.starvedKbit)
+        report.putInt("learned_carried_kbit", learned.carriedKbit)
+        report.putLong("learned_age_seconds", if (learned.starvedAt > 0) (System.currentTimeMillis() - learned.starvedAt) / 1000 else -1)
+        report.putInt("learned_ceiling_kbit", CameoDeliverySpeed.ceilingKbit(learned, System.currentTimeMillis()) ?: 0)
+    }
+
+    /**
+     * No screen at all: a public title's cast from the public film database, then the same people looked up by
+     * name alone (as when the catalogue gives only names), to see that each name finds the same person and that
+     * their other titles come back. Nothing is opened and no account is used.
+     */
+    private fun auditCredits() {
+        stage = "credits_setup"
+        originalRecent = onMain { targetContext.getSharedPreferences("playback", 0).getString("recent", null) }
+        val api = CameoCreditsApi(targetContext)
+        stage = "credits_list"
+        val people = api.credits(dev.pov.tv.data.MediaItemData(creditsImdb, "movie", "")).filter { it.role == "cast" }.take(12)
+        report.putInt("credits_cast_listed", people.size)
+        report.putInt("credits_cast_with_entry", people.count { it.id.isNotBlank() })
+        // What one viewer does in a minute: the cast, then one person found by name alone, then a second by entry.
+        stage = "credits_by_name"
+        val started = SystemClock.elapsedRealtime()
+        fun films(index: Int, person: CameoPersonCredit, byName: Boolean) {
+            val outcome = runCatching {
+                val who = if (byName) api.resolve(person.copy(id = ""), creditsImdb) else person
+                who?.let { it to api.filmography(it) }
+            }
+            val failure = (outcome.exceptionOrNull() as? dev.pov.tv.data.ApiException)?.message
+            val found = outcome.getOrNull()
+            report.putString("credits_person_$index", person.name.take(40) + (if (byName) " (by name)" else " (by entry)") + " | " + when {
+                failure != null -> "refused: $failure"
+                found == null -> "nobody of that name"
+                else -> "same person: " + (found.first.id == person.id) + " | " + found.second.size + " titles | newest: " +
+                    (found.second.firstOrNull()?.let { it.title.take(40) + " " + it.year } ?: "-")
+            })
+            if (found != null && found.second.isNotEmpty()) report.putInt("credits_people_with_titles", report.getInt("credits_people_with_titles") + 1)
+        }
+        people.getOrNull(0)?.let { films(1, it, byName = true) }
+        people.getOrNull(1)?.let { films(2, it, byName = false) }
+        report.putLong("credits_took_ms", SystemClock.elapsedRealtime() - started)
+        checkAudit(people.isNotEmpty())
+    }
+
+    /**
+     * No screen at all: inside the installed app, loads both playback engines (VLC's native libraries and Media3)
+     * and the playback session's own start-up. It checks a freshly packaged build on a TV that is asleep without
+     * waking it, since nothing here opens a window.
+     */
+    private fun auditHeadless() {
+        stage = "headless_setup"
+        originalRecent = onMain { targetContext.getSharedPreferences("playback", 0).getString("recent", null) }
+        report.putBoolean("headless_debuggable", targetContext.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0)
+        report.putString("headless_device_abis", android.os.Build.SUPPORTED_ABIS.joinToString(","))
+        report.putInt("headless_native_libraries", File(targetContext.applicationInfo.nativeLibraryDir).list()?.size ?: 0)
+        stage = "headless_vlc"
+        val vlc = org.videolan.libvlc.LibVLC(targetContext, arrayListOf("--quiet"))
+        report.putString("headless_vlc_version", org.videolan.libvlc.LibVLC.version().take(48))
+        vlc.release()
+        // The option a strong phone adds (read 128 MiB ahead): this copy of VLC must accept it.
+        stage = "headless_vlc_read_ahead"
+        report.putBoolean("headless_read_ahead_accepted", runCatching {
+            org.videolan.libvlc.LibVLC(targetContext, arrayListOf("--quiet", "--no-video-title-show", "--network-caching=1500",
+                "--prefetch-buffer-size=131072")).release()
+        }.isSuccess)
+        report.putBoolean("headless_unknown_option_refused", runCatching {
+            org.videolan.libvlc.LibVLC(targetContext, arrayListOf("--quiet", "--cameo-no-such-option=1")).release()
+        }.isFailure)
+        // What this device is asked to do (builds from 2026-12-04 on; an older installed build has no such class).
+        stage = "headless_power"
+        runCatching {
+            report.putBoolean("power_strong_device", CameoDevicePower.strong(targetContext))
+            report.putInt("power_picture_memory_mb", CameoDevicePower.pictureCacheBytes(targetContext) / (1024 * 1024))
+            report.putInt("power_picture_threads", CameoDevicePower.pictureThreads())
+            report.putInt("power_request_threads", CameoDevicePower.workThreads())
+            report.putString("power_vlc_options", CameoDevicePower.vlcOptions(targetContext).joinToString(" "))
+            // The player's own way of starting VLC, with the options this device gets.
+            org.videolan.libvlc.LibVLC(targetContext, CameoDevicePower.vlcOptions(targetContext)).release()
+            report.putBoolean("power_vlc_started_with_them", true)
+        }.onFailure { report.putString("power_unavailable", it.javaClass.simpleName.take(60)) }
+        stage = "headless_media3"
+        onMain { ExoPlayer.Builder(targetContext).build().release() }
+        stage = "headless_session"
+        onMain { InAppPlaybackSession.initialize(targetContext) }
+        report.putBoolean("headless_ok", true)
+    }
+
+    /**
+     * Search's results page ("All": four pictures to a row), which only a submitted search shows. A submitted
+     * search is remembered as a recent search, so the remembered searches are put back afterwards.
+     */
+    private fun auditSearchTiles() {
+        stage = "search_setup"
+        checkAudit(CameoDevice.isTelevision(targetContext))
+        originalRecent = onMain { targetContext.getSharedPreferences("playback", 0).getString("recent", null) }
+        val store = targetContext.getSharedPreferences("cameo_tv_search", 0)
+        val before = onMain { HashMap(store.all) }
+        try {
+            main = startActivitySync(Intent(targetContext, MainActivity::class.java)
+                .putExtra("playback_audit_preview", true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) as MainActivity
+            waitForIdleSync()
+            SystemClock.sleep(2_500)
+            val activity = requireNotNull(main)
+            onMain { requireNotNull(activity.window.decorView.findViewWithTag<View>("nav:search")).performClick() }
+            stage = "search_open"
+            // await() already runs its test on the main thread, so this reads the views directly.
+            fun overlayRoot(): View? {
+                val field = MainActivity::class.java.getDeclaredField("tvSearchOverlay").apply { isAccessible = true }
+                val overlay = field.get(activity)
+                return overlay?.javaClass?.declaredFields?.firstNotNullOfOrNull { member ->
+                    member.isAccessible = true
+                    (member.get(overlay) as? Dialog)?.window?.decorView
+                }
+            }
+            await("search_overlay", 8_000) { overlayRoot() != null }
+            val root = requireNotNull(onMain { overlayRoot() })
+            SystemClock.sleep(1_500)
+            captureStress("search-open.png")
+            onMain { requireNotNull(root.findViewWithTag<android.widget.EditText>("tv:search:input")).setText("dune") }
+            SystemClock.sleep(2_500)
+            captureStress("search-typing.png")
+            onMain { requireNotNull(root.findViewWithTag<View>("tv:search:key:submit")).performClick() }
+            stage = "search_results"
+            await("search_tiles", 25_000) { root.findViewWithTag<View>("tv:search:tile-title") != null }
+            SystemClock.sleep(4_000)
+            captureStress("search-tiles.png")
+            report.putBoolean("search_tiles_shown", true)
+            injectKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            SystemClock.sleep(1_500)
+            captureStress("search-tiles-focus.png")
+        } finally {
+            onMain {
+                val edit = store.edit().clear()
+                for ((key, value) in before) when (value) {
+                    is String -> edit.putString(key, value)
+                    is Int -> edit.putInt(key, value)
+                    is Long -> edit.putLong(key, value)
+                    is Boolean -> edit.putBoolean(key, value)
+                    is Float -> edit.putFloat(key, value)
+                    is Set<*> -> edit.putStringSet(key, value.filterIsInstance<String>().toSet())
+                }
+                edit.commit()
+            }
+            report.putBoolean("search_recents_restored", onMain { HashMap(store.all) == before })
+        }
+    }
+
+    /**
+     * A real title's source list, opened as the player's "Choose another source" opens it: nothing plays and
+     * nothing is added to any account. A learned connection speed is put in place first, so the list shows which
+     * versions it marks as too heavy, and the report says which version Play would start with and without it.
+     * The learned speed is put back afterwards.
+     */
+    private fun auditSourceList() {
+        stage = "sources_setup"
+        val imdb = requireNotNull(sourceListImdb)
+        checkAudit(CameoDevice.isTelevision(targetContext))
+        originalRecent = onMain { targetContext.getSharedPreferences("playback", 0).getString("recent", null) }
+        val speed = targetContext.getSharedPreferences("cameo_delivery_speed", 0)
+        val before = onMain { Triple(speed.getInt("starved_kbit", 0), speed.getLong("starved_at", 0L), speed.getInt("carried_kbit", 0)) }
+        try {
+            onMain {
+                speed.edit().clear().putInt("starved_kbit", sourceListKbit).putLong("starved_at", System.currentTimeMillis()).commit()
+                CameoDeliverySpeed.noteRuntime(dev.pov.tv.data.MediaItemData(imdb, "movie", sourceListName, runtime = "$sourceListMinutes min"))
+            }
+            val identity = dev.pov.tv.data.PlaybackIdentity(imdb, "movie", sourceListName)
+            main = startActivitySync(Intent(targetContext, MainActivity::class.java)
+                .putExtra("open_identity", identity.toJson().toString()).putExtra("choose_source", true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) as MainActivity
+            waitForIdleSync()
+            val activity = requireNotNull(main)
+            stage = "sources_listed"
+            await("sources_listed", 60_000) { activity.auditListedSources != null }
+            SystemClock.sleep(3_000)
+            captureStress("sources.png")
+            injectKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            SystemClock.sleep(1_000)
+            injectKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            SystemClock.sleep(1_200)
+            captureStress("sources-focus.png")
+            val sources = onMain { activity.auditListedSources.orEmpty() }
+            val limit = onMain { CameoDeliverySpeed.limit(targetContext, "movie", imdb) }
+            val preferences = onMain {
+                val chosen = PlaybackPreferences(targetContext)
+                CameoAutoSource.preferences(chosen.qualityLimit, chosen.audioLanguage)
+            }
+            fun line(source: dev.pov.tv.data.SourceItem): String {
+                val bytes = CameoDeliverySpeed.advertisedBytes(source)
+                val size = bytes?.let { String.format(java.util.Locale.ROOT, "%.1f GB", it / 1073741824.0) } ?: "size not given"
+                val weight = CameoDeliverySpeed.kbit(source, sourceListMinutes)?.let { CameoDeliverySpeed.describe(it) } ?: "?"
+                return CameoSourceQuality.label(source) + " | " + size + " | about " + weight + " | " +
+                    source.title.replace(Regex("[^A-Za-z0-9 ._+-]"), " ").replace(Regex(" +"), " ").trim().take(70)
+            }
+            val playable = sources.filter(CameoAutoSource::playableNow)
+            report.putInt("sources_listed", sources.size)
+            report.putInt("sources_ready_now", playable.size)
+            report.putInt("sources_marked_may_pause", sources.count { CameoDeliverySpeed.tooHeavy(it, limit) })
+            report.putInt("sources_ceiling_kbit", limit?.ceilingKbit ?: 0)
+            val plain = CameoAutoSource.rank(sources, preferences)
+            val fitted = CameoAutoSource.rank(sources, preferences, limit)
+            plain.take(3).forEachIndexed { index, source -> report.putString("sources_play_before_${index + 1}", line(source)) }
+            fitted.take(3).forEachIndexed { index, source -> report.putString("sources_play_now_${index + 1}", line(source)) }
+            injectKey(KeyEvent.KEYCODE_BACK)
+            SystemClock.sleep(1_000)
+        } finally {
+            onMain {
+                val edit = speed.edit().clear()
+                if (before.first > 0) edit.putInt("starved_kbit", before.first).putLong("starved_at", before.second)
+                if (before.third > 0) edit.putInt("carried_kbit", before.third)
+                edit.commit()
+            }
+            report.putBoolean("sources_speed_restored", onMain {
+                speed.getInt("starved_kbit", 0) == before.first && speed.getLong("starved_at", 0L) == before.second
+            })
+        }
+    }
+
+    /**
+     * Plays the loopback stream, steps the rail with the real D-pad and times the scrub card's picture, while
+     * counting the video's own pictures so previews never starve playback. With subtitles_off, the Control
+     * Center switch is set first and the file's subtitle track must stay off.
+     */
+    private fun auditScrubStream() {
+        stage = "scrub_setup"
+        val url = stressUrl
+        checkAudit(url != null && CameoDevice.isTelevision(targetContext))
+        originalRecent = onMain { targetContext.getSharedPreferences("playback", 0).getString("recent", null) }
+        checkAudit(onMain { !InAppPlaybackSession.hasActive() })
+        onMain {
+            selectAuditEngine(PlaybackEngine.VLC)
+            PlaybackPreferences(targetContext).subtitlesOff = scrubSubtitlesOff
+        }
+        main = startActivitySync(Intent(targetContext, MainActivity::class.java)
+            .putExtra("playback_audit_preview", true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) as MainActivity
+        waitForIdleSync()
+        stage = "scrub_open"
+        fullscreen = startActivitySync(Intent(targetContext, PlayerActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("url", url).putExtra("title", "Scrub preview audit")
+            .putExtra("key", "").putExtra("playWhenReady", false)) as PlayerActivity
+        waitForIdleSync()
+        val current = requireNotNull(onMain { InAppPlaybackSession.currentPlayer as? LibVlcPlayer })
+        vlcAuditPlayer = current
+        onMain { current.volume = 0f }
+        await("scrub_ready", 40_000) { current.playbackState == Player.STATE_READY }
+        onMain { current.play() }
+        await("scrub_first_pictures", 20_000) { current.isPlaying && current.renderedOutputFrames > 24 }
+        SystemClock.sleep(2_500)
+        val textOn = onMain { current.currentTracks.groups.any { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.isSelected } }
+        report.putBoolean("scrub_text_track_selected", textOn)
+        if (scrubSubtitlesOff) checkAudit(!textOn)
+        val activity = requireNotNull(fullscreen)
+        val view = playerViewFor(activity)
+        val rail = view.findViewById<View>(androidx.media3.ui.R.id.exo_progress)
+        onMain { view.showController(); rail.requestFocus() }
+        await("scrub_rail_focused", 4_000) { rail.isFocused }
+        fun preview(): android.widget.ImageView? = view.findViewWithTag("cameo_player_seek_preview_frame")
+        /** Six one-step scrubs on the rail; returns the video's pictures per 10 s and when a preview first showed. */
+        fun steps(label: String, capture: Boolean): Pair<Long, Long> {
+            stage = "scrub_steps_$label"
+            val (framesBefore, clockBefore) = onMain { current.renderedOutputFrames to SystemClock.elapsedRealtime() }
+            val started = SystemClock.elapsedRealtime()
+            var firstPicture = -1L
+            repeat(6) { step ->
+                injectKey(KeyEvent.KEYCODE_DPAD_RIGHT, settleIdle = false)
+                val stepAt = SystemClock.elapsedRealtime()
+                while (SystemClock.elapsedRealtime() - stepAt < 2_200) {
+                    val shown = onMain { preview()?.let { it.isShown && it.drawable != null } == true }
+                    if (shown && firstPicture < 0) {
+                        firstPicture = SystemClock.elapsedRealtime() - started
+                        if (capture) captureStress("scrub-preview.png")
+                    }
+                    SystemClock.sleep(60)
+                }
+                if (capture && step == 3 && firstPicture >= 0) captureStress("scrub-preview-later.png")
+            }
+            val (framesAfter, clockAfter) = onMain { current.renderedOutputFrames to SystemClock.elapsedRealtime() }
+            return (framesAfter - framesBefore) * 10_000 / (clockAfter - clockBefore).coerceAtLeast(1) to firstPicture
+        }
+        CameoRemotePreviewFrames.allowed = false
+        val (baseline, _) = try { steps("baseline", capture = false) } finally { CameoRemotePreviewFrames.allowed = true }
+        report.putLong("scrub_baseline_video_pictures_per_10s", baseline)
+        onMain { current.seekTo(30_000L) }
+        SystemClock.sleep(3_000)
+        val pssBefore = android.os.Debug.getPss()
+        val (withPreviews, firstPicture) = steps("previews", capture = true)
+        report.putLong("scrub_first_preview_ms", firstPicture)
+        report.putLong("scrub_video_pictures_per_10s", withPreviews)
+        report.putLong("scrub_pss_before_kb", pssBefore)
+        report.putLong("scrub_pss_after_kb", android.os.Debug.getPss())
+        checkAudit(firstPicture >= 0)
+        report.putBoolean("scrub_measurements_complete", true)
+    }
+
+    /**
+     * Opens the Real-Debrid and TorBox code sign-in pages and captures each once its code shows. Each page only asks
+     * the service for a public sign-in code; nothing is approved, and Back cancels it.
+     */
+    private fun auditSignInPages() {
+        stage = "signin_open_home"
+        originalRecent = onMain { targetContext.getSharedPreferences("playback", 0).getString("recent", null) }
+        main = startActivitySync(Intent(targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) as MainActivity
+        waitForIdleSync()
+        for ((method, picture) in listOf("startRealDebrid" to "signin-realdebrid.png", "startTorBox" to "signin-torbox.png")) {
+            stage = "signin_$method"
+            onMain {
+                MainActivity::class.java.getDeclaredMethod(method).apply { isAccessible = true }.invoke(main)
+            }
+            val shown = try {
+                await("signin_code_$method", 12_000) { signInCodeShown() }
+                true
+            } catch (_: Throwable) { false }
+            report.putBoolean("${method}_code_shown", shown)
+            SystemClock.sleep(600)
+            captureStress(picture)
+            injectKey(KeyEvent.KEYCODE_BACK)
+            SystemClock.sleep(800)
+            report.putBoolean("${method}_closed_by_back", onMain {
+                val dialog = MainActivity::class.java.getDeclaredField("authorization").apply { isAccessible = true }.get(main)
+                dialog == null || !(dialog.javaClass.getMethod("isShowing").invoke(dialog) as Boolean)
+            })
+        }
+        checkAudit(report.getBoolean("startRealDebrid_code_shown") && report.getBoolean("startTorBox_code_shown"))
+    }
+
+    /** The sign-in page's code label holds letters or digits once the service answered. */
+    private fun signInCodeShown(): Boolean {
+        val dialog = MainActivity::class.java.getDeclaredField("authorization").apply { isAccessible = true }.get(main) ?: return false
+        val code = dialog.javaClass.getDeclaredField("code").apply { isAccessible = true }.get(dialog) as? android.widget.TextView ?: return false
+        return code.text?.any { it.isLetterOrDigit() } == true
+    }
+
+    private fun captureStress(name: String) {
+        val screenshot = uiAutomation.takeScreenshot() ?: return
+        try {
+            FileOutputStream(File(targetContext.cacheDir, name)).use { screenshot.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        } finally { screenshot.recycle() }
+    }
+
+    /** The real D-pad is the action under test. Direct hide only sets up each starting state. */
+    private fun auditTvRemotePlayback(activity: PlayerActivity, playerView: PlayerView, current: LibVlcPlayer) {
+        val rail = playerView.findViewById<View>(androidx.media3.ui.R.id.exo_progress)
+        val dock = playerView.findViewById<View>(R.id.pov_bottom_scrim)
+        onMain { playerView.controllerShowTimeoutMs = 12_000 }
+
+        fun hideControls() {
+            onMain { playerView.hideController() }
+            await("tv_remote_controls_hidden_before_key", 2_000) { allControlsHidden(playerView) }
+        }
+
+        fun onRail(): Boolean =
+            playerView.isControllerFullyVisible && activity.currentFocus === rail && playerView.player === current
+
+        fun focusedId(): Int? = activity.currentFocus?.id
+
+        fun capture(name: String, settleMs: Long = 420L) {
+            if (!tvRemoteCapture) return
+            // Controller and focus changes are dispatched before their frame has reached the panel.
+            SystemClock.sleep(settleMs)
+            capturePublicScreenshot(name)
+        }
+
+        // A quick setting opens a menu above its own button while the transport stays on screen beneath it.
+        fun floatingMenuShown(): Boolean = activity.currentOptionSheet?.let { sheet ->
+            val panel = sheet.window?.decorView?.findViewWithTag<View>("pov_player_sheet")
+            sheet.isShowing && sheet.window?.decorView?.hasWindowFocus() == true && panel != null && fullyRendered(panel) &&
+                playerView.isControllerFullyVisible && fullyRendered(rail)
+        } == true
+
+        fun openQuickMenu(id: Int, name: String, picture: String) {
+            await("tv_remote_${name}_focused", 2_000) { focusedId() == id }
+            press(activity, KeyEvent.KEYCODE_DPAD_CENTER, settleIdle = false)
+            await("tv_remote_${name}_menu", 3_000) { floatingMenuShown() }
+            report.putBoolean("tv_remote_${name}_menu_floats_over_transport", true)
+            capture(picture)
+            closeSheet(onMain { activity.currentOptionSheet!! })
+            await("tv_remote_${name}_opener_restored", 2_000) {
+                focusedId() == id && playerView.isControllerFullyVisible && activity.hasWindowFocus()
+            }
+            report.putBoolean("tv_remote_${name}_opener_restored", true)
+        }
+
+        stage = "tv_remote_reveal"
+        hideControls()
+        press(activity, KeyEvent.KEYCODE_DPAD_UP, settleIdle = false)
+        await("tv_remote_hidden_up_reveals_rail", 2_000) { onRail() && rendered(dock) }
+        report.putBoolean("tv_remote_hidden_up_reveals_controls", true)
+        checkAudit(onMain { playerView.findViewById<View>(androidx.media3.ui.R.id.exo_play_pause) == null &&
+            playerView.findViewById<View>(R.id.pov_stop) == null })
+        report.putBoolean("tv_remote_transport_has_no_button_row", true)
+        report.putInt("tv_remote_dock_width", onMain { dock.width })
+        report.putInt("tv_remote_dock_height", onMain { dock.height })
+        report.putInt("tv_remote_rail_width", onMain { rail.width })
+        report.putInt("tv_remote_video_view_width", onMain { playerView.width })
+        report.putInt("tv_remote_video_view_height", onMain { playerView.height })
+        capture("cameo-tv-player-controls.png")
+
+        hideControls()
+        press(activity, KeyEvent.KEYCODE_DPAD_DOWN, settleIdle = false)
+        await("tv_remote_hidden_down_reveals_tabs", 2_000) {
+            playerView.isControllerFullyVisible && focusedId() == R.id.pov_player_info
+        }
+        report.putBoolean("tv_remote_hidden_down_reveals_controls", true)
+        capture("cameo-tv-player-tabs.png")
+        press(activity, KeyEvent.KEYCODE_DPAD_UP, settleIdle = false)
+        await("tv_remote_tabs_up_returns_to_rail", 2_000) { onRail() }
+
+        stage = "tv_remote_quick_settings"
+        ensureVlcFixtureTime()
+        press(activity, KeyEvent.KEYCODE_DPAD_UP, settleIdle = false)
+        await("tv_remote_rail_up_reaches_quick_settings", 2_000) { focusedId() == R.id.pov_subtitles }
+        report.putBoolean("tv_remote_quick_settings_reachable_from_rail", true)
+        press(activity, KeyEvent.KEYCODE_DPAD_LEFT, settleIdle = false)
+        await("tv_remote_speed_focused", 2_000) { focusedId() == R.id.cameo_player_speed }
+        capture("cameo-tv-player-quick.png")
+        openQuickMenu(R.id.cameo_player_speed, "speed", "cameo-tv-player-speed.png")
+        press(activity, KeyEvent.KEYCODE_DPAD_RIGHT, settleIdle = false)
+        openQuickMenu(R.id.pov_subtitles, "subtitles", "cameo-tv-player-subtitles.png")
+        press(activity, KeyEvent.KEYCODE_DPAD_RIGHT, settleIdle = false)
+        openQuickMenu(R.id.pov_audio, "audio", "cameo-tv-player-audio.png")
+        press(activity, KeyEvent.KEYCODE_DPAD_DOWN, settleIdle = false)
+        await("tv_remote_quick_down_returns_to_rail", 2_000) { onRail() }
+
+        stage = "tv_remote_tab_sheets"
+        ensureVlcFixtureTime()
+        fun openTabSheet(id: Int, name: String, picture: String) {
+            await("tv_remote_${name}_tab_focused", 2_000) { focusedId() == id }
+            press(activity, KeyEvent.KEYCODE_DPAD_CENTER, settleIdle = false)
+            await("tv_remote_${name}_sheet", 3_000) {
+                activity.currentOptionSheet?.let { it.isShowing && it.window?.decorView?.hasWindowFocus() == true } == true
+            }
+            capture(picture)
+            closeSheet(onMain { activity.currentOptionSheet!! })
+            await("tv_remote_${name}_tab_restored", 2_500) {
+                focusedId() == id && playerView.isControllerFullyVisible && activity.hasWindowFocus()
+            }
+            report.putBoolean("tv_remote_${name}_tab_opens_and_restores", true)
+        }
+        press(activity, KeyEvent.KEYCODE_DPAD_DOWN, settleIdle = false)
+        openTabSheet(R.id.pov_player_info, "info", "cameo-tv-player-info.png")
+        repeat(3) { press(activity, KeyEvent.KEYCODE_DPAD_RIGHT, settleIdle = false) }
+        openTabSheet(R.id.pov_player_options, "options", "cameo-tv-player-options.png")
+        press(activity, KeyEvent.KEYCODE_DPAD_UP, settleIdle = false)
+        await("tv_remote_tabs_up_returns_to_rail_again", 2_000) { onRail() }
+
+        stage = "tv_remote_scenes"
+        ensureVlcFixtureTime()
+        val sceneStart = onMain { current.currentPosition }
+        val sceneClock = SystemClock.elapsedRealtime()
+        onMain {
+            val button = playerView.findViewById<View>(R.id.pov_player_scenes)
+            checkAudit(button.isShown && button.isFocusable && button.performClick())
+        }
+        await("tv_remote_scene_browser", 2_500) {
+            activity.currentOptionSheet?.window?.decorView?.let {
+                it.hasWindowFocus() && it.findViewWithTag<View>("cameo_scene_filmstrip")?.isShown == true
+            } == true
+        }
+        val scenes = onMain { requireNotNull(activity.currentOptionSheet) }
+        press(scenes, KeyEvent.KEYCODE_DPAD_RIGHT, settleIdle = false)
+        if (localThumbnailAudit) {
+            await("tv_remote_scenes_actual_pictures", 6_000) {
+                scenes.window?.decorView?.let { panel ->
+                    descendants(panel).filterIsInstance<android.widget.ImageView>().any {
+                        it.tag?.toString()?.startsWith("cameo_scene_frame_") == true && it.isShown && it.drawable != null
+                    }
+                } == true
+            }
+            report.putBoolean("tv_remote_scene_thumbnails_drawn", true)
+        }
+        capture("cameo-tv-player-scenes.png", if (localThumbnailAudit) 650L else 300L)
+        press(scenes, KeyEvent.KEYCODE_BACK, settleIdle = false)
+        await("tv_remote_scene_browser_canceled", 2_000) { activity.currentOptionSheet == null }
+        val expectedPlayback = sceneStart + SystemClock.elapsedRealtime() - sceneClock
+        checkAudit(kotlin.math.abs(onMain { current.currentPosition } - expectedPlayback) <= 3_000)
+        report.putBoolean("tv_remote_scene_preview_cancel_keeps_playback", true)
+
+        fun skip(key: Int, increment: Long, direction: String) {
+            hideControls()
+            val (position, duration) = onMain { current.currentPosition to current.duration }
+            checkAudit(duration > 0)
+            val expected = (position + increment).coerceIn(0L, duration)
+            checkAudit(kotlin.math.abs(expected - position) > 2_000)
+            press(activity, key, settleIdle = false)
+            await("tv_remote_hidden_${direction}_seeks", 6_000) {
+                onRail() && kotlin.math.abs(current.currentPosition - expected) <= 1_750
+            }
+            report.putLong("tv_remote_hidden_${direction}_position_delta_ms", onMain { current.currentPosition - position })
+        }
+
+        stage = "tv_remote_skip"
+        checkAudit(onMain { current.isCommandAvailable(Player.COMMAND_SEEK_FORWARD) &&
+            current.isCommandAvailable(Player.COMMAND_SEEK_BACK) })
+        ensureVlcFixtureTime()
+        skip(KeyEvent.KEYCODE_DPAD_RIGHT, onMain { current.seekForwardIncrement }, "right")
+        skip(KeyEvent.KEYCODE_DPAD_LEFT, onMain { -current.seekBackIncrement }, "left")
+
+        stage = "tv_remote_select_plays_and_pauses"
+        hideControls()
+        press(activity, KeyEvent.KEYCODE_DPAD_CENTER, settleIdle = false)
+        await("tv_remote_hidden_center_pauses", 2_000) { onRail() && !current.playWhenReady }
+        awaitPausedClock(current)
+        report.putBoolean("tv_remote_hidden_center_pauses", true)
+        capture("cameo-tv-player-paused.png")
+        // With the transport showing, select on the rail is the play and pause control.
+        press(activity, KeyEvent.KEYCODE_DPAD_CENTER, settleIdle = false)
+        await("tv_remote_rail_center_resumes", 3_000) { onRail() && current.playWhenReady && current.isPlaying }
+        report.putBoolean("tv_remote_rail_center_resumes", true)
+        press(activity, KeyEvent.KEYCODE_DPAD_CENTER, settleIdle = false)
+        await("tv_remote_rail_center_pauses", 2_000) { onRail() && !current.playWhenReady }
+        report.putBoolean("tv_remote_rail_center_pauses", true)
+        hideControls()
+        press(activity, KeyEvent.KEYCODE_DPAD_CENTER, settleIdle = false)
+        await("tv_remote_hidden_center_resumes", 3_000) { onRail() && current.playWhenReady && current.isPlaying }
+        report.putBoolean("tv_remote_hidden_center_resumes", true)
+
+        if (localThumbnailAudit) {
+            stage = "tv_remote_scrub_preview"
+            ensureVlcFixtureTime()
+            hideControls()
+            press(activity, KeyEvent.KEYCODE_DPAD_UP, settleIdle = false)
+            await("tv_remote_scrub_origin", 2_000) { onRail() }
+            press(activity, KeyEvent.KEYCODE_DPAD_RIGHT, settleIdle = false)
+            val preview = playerView.findViewWithTag<View>("cameo_player_seek_preview")
+            await("tv_remote_scrub_actual_picture", 3_000) {
+                preview.isShown &&
+                playerView.findViewWithTag<android.widget.ImageView>("cameo_player_seek_preview_frame")
+                    ?.let { it.isShown && it.drawable != null } == true
+            }
+            report.putBoolean("tv_remote_scrubber_thumbnail_drawn", true)
+            capture("cameo-tv-player-scrub.png", 0L)
+            await("tv_remote_scrub_commits_and_hides_preview", 3_600) { !preview.isShown }
+        }
+
+        ensureVlcFixtureTime()
+        revealControls(activity)
+        val position = onMain { current.currentPosition }
+        val beforeMiniFrames = onMain { current.renderedOutputFrames }
+        browseFromFullscreen(activity)
+        await("tv_remote_second_back_browses", 6_000) {
+            InAppPlaybackSession.currentPlayer === current &&
+                descendants(main!!.findViewById(android.R.id.content)).filterIsInstance<PlayerView>()
+                    .any { it.player === current }
+        }
+        val miniature = onMain { descendants(main!!.findViewById(android.R.id.content))
+            .filterIsInstance<PlayerView>().first { it.player === current } }
+        firstMiniPlayerView = miniature
+        await("tv_remote_mini_clock_advances", 6_000) {
+            current.currentPosition > position + 400 && current.isPlaying &&
+                main!!.hasWindowFocus() && miniature.videoSurfaceView?.let(::fullyRendered) == true
+        }
+        verifyPublicVideoMotion("vlc_mini", main!!, miniature, true, beforeMiniFrames.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+        report.putBoolean("tv_remote_first_back_hides_second_browses", true)
+
+        // Keep this player check independent of the live Home catalog.
+        fullscreen = pressNowPlayingToReturnToFullscreen()
+        val returned = fullscreen!!
+        val returnedView = onMain { playerViewFor(returned) }
+        await("tv_remote_returns_same_player", 5_000) {
+            returnedView.player === current && InAppPlaybackSession.currentPlayer === current
+        }
+        verifyPublicVideoMotion("vlc_returned_fullscreen", returned, returnedView, false, onMain { renderedVideoFrames() })
+        report.putBoolean("tv_remote_mini_and_fullscreen_rendered", true)
+    }
+
+    private fun installThumbnailFixture() {
+        stage = "local_thumbnail_fixture_registration"
+        val source = File(targetContext.cacheDir, "cameo-owned-audit-frames.mkv")
+        checkAudit(android.os.Build.VERSION.SDK_INT >= 29 && source.length() in 100_000L..20_000_000L)
+        val resolver = targetContext.contentResolver
+        val uri = requireNotNull(resolver.insert(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "Cameo TV thumbnail audit fixture.mkv")
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "video/x-matroska")
+                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_MOVIES + "/Cameo Audit")
+                put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+            }))
+        ownedThumbnailMedia = uri
+        requireNotNull(resolver.openOutputStream(uri, "w")).use { output -> source.inputStream().use { it.copyTo(output) } }
+    }
+
+    private fun pressNowPlayingToReturnToFullscreen(): PlayerActivity {
+        val browser = requireNotNull(main)
+        val root = browser.findViewById<ViewGroup>(android.R.id.content)
+        checkAudit(onMain { root.findViewWithTag<View>("nav:home")?.requestFocus() == true })
+        press(browser, KeyEvent.KEYCODE_DPAD_LEFT)
+        await("tv_remote_now_playing_reachable", 3_000) {
+            browser.currentFocus?.let { it.tag == "nav:nowplaying" && fullyRendered(it) } == true
+        }
+        report.putBoolean("tv_remote_now_playing_reachable", true)
+        if (tvRemoteCapture) {
+            val screenshot = uiAutomation.takeScreenshot() ?: throw AuditFailure()
+            try {
+                checkAudit(onMain { browser.hasWindowFocus() && browser.currentFocus?.tag == "nav:nowplaying" })
+                FileOutputStream(File(targetContext.cacheDir, "cameo-hisense-now-playing.png")).use {
+                    checkAudit(screenshot.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            } finally { screenshot.recycle() }
+        }
+        val monitor = addMonitor(PlayerActivity::class.java.name, null, false)
+        try {
+            press(browser, KeyEvent.KEYCODE_DPAD_CENTER)
+            val resumed = waitForMonitorWithTimeout(monitor, 5_000) as? PlayerActivity
+            checkAudit(resumed != null)
+            waitForIdleSync()
+            return requireNotNull(resumed)
+        } finally { removeMonitor(monitor) }
+    }
+
     private fun ensureVlcFixtureTime() {
         val needsRewind = onMain { vlcAuditPlayer!!.duration > 0 && vlcAuditPlayer!!.currentPosition > vlcAuditPlayer!!.duration / 2 }
         if (!needsRewind) return
@@ -742,8 +1879,8 @@ class PlaybackAuditInstrumentation : Instrumentation() {
 
     private fun recordVlcState() {
         val current = vlcAuditPlayer ?: return
-        if (InAppPlaybackSession.currentPlayer !== current || testUrl != PUBLIC_VLC_SAMPLE ||
-            !InAppPlaybackSession.matches(Intent().putExtra("url", PUBLIC_VLC_SAMPLE).putExtra("key", ""))) return
+        if (InAppPlaybackSession.currentPlayer !== current || testUrl != expectedPublicUrl ||
+            !InAppPlaybackSession.matches(Intent().putExtra("url", expectedPublicUrl).putExtra("key", ""))) return
         report.putLong("vlc_diagnostic_position_ms", current.currentPosition)
         report.putLong("vlc_diagnostic_duration_ms", current.duration)
         report.putLong("vlc_diagnostic_displayed_pictures", current.renderedOutputFrames)
@@ -803,12 +1940,23 @@ class PlaybackAuditInstrumentation : Instrumentation() {
         }
         stage = "continue_fixture_remove_menu_action"
         await("continue_fixture_owned_dialog_visible", 3_000) { main!!.currentContinueOptionsDialog?.isShowing == true }
-        val dialog = onMain { requireNotNull(main!!.currentContinueOptionsDialog).also {
-            checkAudit(it.listView.adapter.count == 2 && it.listView.adapter.getItem(1).toString() == "Remove from Continue Watching")
-            it.listView.requestFocus(); it.listView.setSelection(0)
+        val dialog = onMain { requireNotNull(main!!.currentContinueOptionsDialog).also { menu ->
+            if (menu is android.app.AlertDialog) {
+                checkAudit(menu.listView.adapter.count == 2 && menu.listView.adapter.getItem(1).toString() == "Remove from Continue Watching")
+                menu.listView.requestFocus(); menu.listView.setSelection(0)
+            } else {
+                val decor = requireNotNull(menu.window).decorView
+                val resume = requireNotNull(decor.findViewWithTag<View>("pov_sheet_choice_0"))
+                val remove = requireNotNull(decor.findViewWithTag<android.widget.TextView>("pov_sheet_choice_1"))
+                checkAudit(remove.text.toString() == "Remove from Continue Watching")
+                checkAudit(resume.requestFocusFromTouch())
+            }
         } }
         press(dialog, KeyEvent.KEYCODE_DPAD_DOWN)
-        checkAudit(onMain { dialog.listView.selectedItemPosition == 1 })
+        checkAudit(onMain {
+            if (dialog is android.app.AlertDialog) dialog.listView.selectedItemPosition == 1
+            else dialog.window?.decorView?.findViewWithTag<View>("pov_sheet_choice_1")?.hasFocus() == true
+        })
         press(dialog, KeyEvent.KEYCODE_DPAD_CENTER)
         waitForIdleSync()
         await("continue_fixture_removed_from_visible_rows", 4_000) {
@@ -972,8 +2120,7 @@ class PlaybackAuditInstrumentation : Instrumentation() {
         preparePublicMovingWindow()
         val beforeBrowse = onMain { auditPlayer!!.currentPosition }
         val framesBeforeBrowse = onMain { renderedVideoFrames() }
-        onMain { fullscreen!!.onBackPressed() }
-        waitForIdleSync()
+        browseFromFullscreen(fullscreen!!)
         await("mini_view_attached_same_player", 5_000) {
             InAppPlaybackSession.playerOrNull === auditPlayer &&
                 descendants(main!!.findViewById(android.R.id.content)).filterIsInstance<PlayerView>().any { it.player === auditPlayer }
@@ -993,8 +2140,7 @@ class PlaybackAuditInstrumentation : Instrumentation() {
         report.putBoolean("return_uses_same_player_without_reset", true)
         verifyPublicVideoMotion("fullscreen", fullscreen!!, playerViewFor(fullscreen!!), false, framesBeforeReturn)
         val framesBeforeRepeatBrowse = onMain { renderedVideoFrames() }
-        onMain { fullscreen!!.onBackPressed() }
-        waitForIdleSync()
+        browseFromFullscreen(fullscreen!!)
         await("repeat_mini_reuses_view", 5_000) {
             firstMiniPlayerView?.player === auditPlayer &&
                 main!!.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) === originalBrowseRoot
@@ -1038,6 +2184,10 @@ class PlaybackAuditInstrumentation : Instrumentation() {
         await("mini_hold_select_dialog", 3_000) { main!!.currentPlaybackOptionsDialog?.isShowing == true }
         closeSheet(onMain { main!!.currentPlaybackOptionsDialog!! })
         report.putBoolean("mini_hold_select_opens_playback_options", true)
+        return pressMiniToReturnToFullscreen()
+    }
+
+    private fun pressMiniToReturnToFullscreen(): PlayerActivity {
         stage = "mini_center_returns_fullscreen"
         val monitor = addMonitor(PlayerActivity::class.java.name, null, false)
         try {
@@ -1076,7 +2226,9 @@ class PlaybackAuditInstrumentation : Instrumentation() {
         press(main!!, KeyEvent.KEYCODE_DPAD_RIGHT)
         await("right_edge_enters_visible_mini", 3_000) {
             val mini = main!!.findViewById<ViewGroup>(android.R.id.content).findViewWithTag<ViewGroup>("return-to-video")
-            mini != null && mini.hasFocus() && rendered(mini) && mini.descendantFocusability == ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            val preview = mini?.let { descendants(it).filterIsInstance<PlayerView>().singleOrNull() }
+            mini != null && main!!.currentFocus === mini && rendered(mini) && preview != null &&
+                !preview.isFocusable && preview.descendantFocusability == ViewGroup.FOCUS_BLOCK_DESCENDANTS
         }
         report.putBoolean("home_right_edge_enters_focused_mini", true)
     }
@@ -1111,7 +2263,7 @@ class PlaybackAuditInstrumentation : Instrumentation() {
 
     private val chromeIds = listOf(androidx.media3.ui.R.id.exo_progress, androidx.media3.ui.R.id.exo_play_pause,
         androidx.media3.ui.R.id.exo_rew, androidx.media3.ui.R.id.exo_ffwd, R.id.pov_audio, R.id.pov_subtitles,
-        R.id.pov_boost, R.id.pov_browse, R.id.pov_stop, R.id.pov_loading_spinner)
+        R.id.pov_boost, R.id.pov_browse, R.id.pov_more, R.id.pov_stop, R.id.pov_loading_spinner, R.id.pov_player_sections)
 
     private fun validControllerGeometry(playerView: PlayerView): Boolean {
         val bottom = playerView.findViewById<View>(R.id.pov_bottom_scrim)
@@ -1119,12 +2271,21 @@ class PlaybackAuditInstrumentation : Instrumentation() {
         val bottomBounds = Rect()
         if (!playerView.getGlobalVisibleRect(screenBounds) || !bottom.getGlobalVisibleRect(bottomBounds)) return false
         if (bottomBounds.top < screenBounds.top + screenBounds.height() / 2 || !screenBounds.contains(bottomBounds)) return false
-        val heightDp = bottomBounds.height() / playerView.resources.displayMetrics.density
-        if (heightDp !in 120f..135f) return false
+        val sections = playerView.findViewById<View>(R.id.pov_player_sections)
+        val sectionsBounds = Rect()
+        val timelineBounds = Rect()
+        if (!sections.getGlobalVisibleRect(sectionsBounds) ||
+            !playerView.findViewById<View>(androidx.media3.ui.R.id.exo_progress).getGlobalVisibleRect(timelineBounds) ||
+            sectionsBounds.top < timelineBounds.bottom) return false
+        val heightDp = (bottomBounds.height() - sectionsBounds.height()) / playerView.resources.displayMetrics.density
+        val actions = playerView.findViewById<android.widget.LinearLayout>(R.id.pov_player_actions)
+        val heightRange = if (actions.orientation == android.widget.LinearLayout.VERTICAL) 150f..178f else 106f..135f
+        if (heightDp !in heightRange) return false
         return chromeIds.filter { it != R.id.pov_loading_spinner }.all { id ->
             val child = playerView.findViewById<View>(id)
             val bounds = Rect()
-            rendered(child) && child.getGlobalVisibleRect(bounds) && bottomBounds.contains(bounds) && insideController(child, playerView)
+            rendered(child) && child.getGlobalVisibleRect(bounds) && bottomBounds.contains(bounds) &&
+                bounds.width() == child.width && bounds.height() == child.height && insideController(child, playerView)
         }
     }
 
@@ -1221,7 +2382,7 @@ class PlaybackAuditInstrumentation : Instrumentation() {
 
     private fun allControlsHidden(playerView: PlayerView): Boolean =
         playerView.findViewById<PlayerControlView>(androidx.media3.ui.R.id.exo_controller).visibility == View.GONE &&
-            chromeIds.all { !rendered(playerView.findViewById(it)) } &&
+            chromeIds.all { id -> playerView.findViewById<View>(id)?.let(::rendered) != true } &&
             !rendered(playerView.findViewById(androidx.media3.ui.R.id.exo_buffering))
 
     private fun rendered(view: View): Boolean {
@@ -1250,12 +2411,180 @@ class PlaybackAuditInstrumentation : Instrumentation() {
         return visible
     }
 
+    private fun auditTvCategoryFeeds() {
+        originalRecent = onMain { targetContext.getSharedPreferences("playback", 0).getString("recent", null) }
+        val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("public_preview", true)) as MainActivity
+        main = activity
+        checkAudit(onMain { CameoDevice.isTelevision(activity) })
+        val root = activity.findViewById<View>(android.R.id.content)
+        fun select(tag: String) = onMain {
+            val view = root.findViewWithTag<View>(tag)
+            checkAudit(view != null && view.requestFocus() && view.performClick())
+        }
+        fun grid() = descendants(root).filterIsInstance<CameoTvCatalogGrid>().firstOrNull()
+        fun snapshot(section: String) {
+            checkAudit(onMain { activity.hasWindowFocus() && !activity.isDestroyed })
+            val picture = uiAutomation.takeScreenshot() ?: throw AuditFailure()
+            try {
+                checkAudit(onMain { activity.hasWindowFocus() && !activity.isDestroyed })
+                FileOutputStream(File(targetContext.cacheDir, "cameo-major-$section.png")).use {
+                    checkAudit(picture.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            } finally { picture.recycle() }
+        }
+        await("categories_home", 12_000) { activity.hasWindowFocus() && root.findViewWithTag<View>("nav:movie") != null }
+        val sections = listOf(
+            Triple("movies", "nav:movie", null),
+            Triple("shows", "nav:series", null),
+            Triple("anime-series", "nav:anime", "catalog:anime-type:series"),
+            Triple("anime-movies", null, "catalog:anime-type:movie"),
+            Triple("anime-specials", null, "catalog:anime-type:special"),
+        )
+        for ((name, navigation, format) in sections) {
+            stage = "categories_enter_$name"
+            if (navigation != null) select(navigation)
+            if (format != null) {
+                await("categories_tabs_$name", 7_000) { root.findViewWithTag<View>(format) != null }
+                select(format)
+            }
+            await("categories_initial_$name", 30_000) { (grid()?.itemCount ?: 0) >= 10 && grid()?.childCount != 0 }
+            val mounted = onMain { requireNotNull(grid()) }
+            val firstBatch = onMain {
+                checkAudit(mounted.getChildAt(0)?.requestFocus() == true)
+                mounted.itemCount
+            }
+            var steps = 0
+            while (onMain { mounted.itemCount } <= firstBatch && steps++ < 18) {
+                press(activity, KeyEvent.KEYCODE_DPAD_DOWN, settleIdle = false)
+                SystemClock.sleep(170)
+            }
+            val focused = onMain { mounted.findFocus() }
+            await("categories_append_$name", 18_000) { grid() === mounted && mounted.itemCount > firstBatch }
+            checkAudit(onMain {
+                val current = mounted.findFocus()
+                current != null && current === focused && descendants(root).filterIsInstance<android.widget.TextView>()
+                    .none { it.text.startsWith("More anime") || it.text.startsWith("More titles") }
+            })
+            report.putInt("category_${name.replace('-', '_')}_loaded", onMain { mounted.itemCount })
+            snapshot(name)
+        }
+        select("nav:library")
+        await("categories_library", 8_000) {
+            descendants(root).filterIsInstance<android.widget.TextView>().any { it.text == "Available now" }
+        }
+        snapshot("library")
+        for ((section, label) in listOf("available" to "Available now", "calendar" to "Release calendar", "channels" to "Personal channels")) {
+            checkAudit(onMain {
+                val button = descendants(root).filterIsInstance<android.widget.TextView>()
+                    .firstOrNull { it.text == label && it.isClickable }
+                button != null && button.requestFocus() && button.performClick()
+            })
+            await("categories_library_$section", 15_000) {
+                activity.hasWindowFocus() && descendants(root).filterIsInstance<android.widget.TextView>()
+                    .any { it.text == label && !it.isClickable }
+            }
+            SystemClock.sleep(600)
+            snapshot(section)
+            press(activity, KeyEvent.KEYCODE_BACK)
+            await("categories_library_return_$section", 8_000) {
+                descendants(root).filterIsInstance<android.widget.TextView>().any { it.text == "Available now" && it.isClickable }
+            }
+        }
+    }
+
+    private fun auditTvBrowsing() {
+        checkAudit(android.os.Build.VERSION.SDK_INT >= 31)
+        originalRecent = onMain { targetContext.getSharedPreferences("playback", 0).getString("recent", null) }
+        val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("public_preview", true)) as MainActivity
+        main = activity
+        checkAudit(onMain { CameoDevice.isTelevision(activity) })
+        await("browse_metrics_home_focus", 8_000) { activity.hasWindowFocus() }
+        onMain {
+            val tab = activity.findViewById<View>(android.R.id.content).findViewWithTag<View>("nav:movie")
+            checkAudit(tab != null && tab.requestFocus() && tab.performClick())
+        }
+        fun catalogGrid() = descendants(activity.findViewById(android.R.id.content))
+            .filterIsInstance<CameoTvCatalogGrid>().firstOrNull()
+        await("browse_metrics_movie_grid", 20_000) { (catalogGrid()?.childCount ?: 0) >= 10 }
+        onMain { checkAudit(catalogGrid()?.getChildAt(0)?.requestFocus() == true) }
+        SystemClock.sleep(800)
+
+        val thread = android.os.HandlerThread("cameo-frame-metrics").apply { start() }
+        val samples = mutableListOf<Long>()
+        var droppedMeasurements = 0
+        val listener = android.view.Window.OnFrameMetricsAvailableListener { _, frame, dropped ->
+            val total = frame.getMetric(android.view.FrameMetrics.TOTAL_DURATION)
+            val deadline = frame.getMetric(android.view.FrameMetrics.DEADLINE)
+            synchronized(samples) {
+                droppedMeasurements += dropped
+                if (total > 0 && deadline > 0) samples.add((total - deadline) / 1_000L)
+            }
+        }
+        var moved = 0
+        var previous: Any? = onMain { activity.currentFocus?.tag }
+        fun hold(key: Int, durationMs: Int) {
+            val startTime = SystemClock.uptimeMillis()
+            var index = 0
+            while (SystemClock.uptimeMillis() - startTime < durationMs) {
+                val now = SystemClock.uptimeMillis()
+                val event = KeyEvent(startTime, now, KeyEvent.ACTION_DOWN, key, index++, 0,
+                    KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_DPAD)
+                checkAudit(uiAutomation.injectInputEvent(event, true))
+                val target = onMain { activity.currentFocus?.tag }
+                if (target != previous) { moved++; previous = target }
+                SystemClock.sleep(35)
+            }
+            val release = KeyEvent(startTime, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, key, 0, 0,
+                KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_DPAD)
+            checkAudit(uiAutomation.injectInputEvent(release, true))
+        }
+        stage = "browse_metrics_held_dpad"
+        try {
+            onMain { activity.window.addOnFrameMetricsAvailableListener(listener, android.os.Handler(thread.looper)) }
+            repeat(2) {
+                hold(KeyEvent.KEYCODE_DPAD_DOWN, 2_000)
+                hold(KeyEvent.KEYCODE_DPAD_UP, 1_080)
+            }
+            SystemClock.sleep(450)
+            val settled = onMain { activity.currentFocus?.tag }
+            SystemClock.sleep(260)
+            checkAudit(onMain { activity.currentFocus?.tag } == settled && moved >= 8)
+        } finally {
+            onMain { activity.window.removeOnFrameMetricsAvailableListener(listener) }
+            thread.quitSafely()
+            thread.join(1_500)
+        }
+        val ordered = synchronized(samples) { samples.sorted() }
+        checkAudit(ordered.size >= 20)
+        report.putInt("browse_measured_frames", ordered.size)
+        report.putInt("browse_frames_over_deadline", ordered.count { it > 0 })
+        report.putInt("browse_focus_moves", moved)
+        report.putLong("browse_p95_overrun_us", ordered[((ordered.size - 1) * .95).toInt()])
+        report.putInt("browse_dropped_measurements", droppedMeasurements)
+        report.putBoolean("browse_focus_settled_on_release", true)
+    }
+
     private fun press(activity: Activity, key: Int, settleIdle: Boolean = true) {
         checkAudit(onMain { !activity.isFinishing && !activity.isDestroyed })
         val previousStage = stage
         await("activity_window_has_input_focus", 1_500) { activity.hasWindowFocus() }
         stage = previousStage
         injectKey(key, settleIdle)
+    }
+
+    private fun browseFromFullscreen(activity: PlayerActivity) {
+        val playerView = onMain { playerViewFor(activity) }
+        if (CameoDevice.isTelevision(activity) && onMain { playerView.isControllerFullyVisible }) {
+            val current = onMain { playerView.player }
+            press(activity, KeyEvent.KEYCODE_BACK, settleIdle = false)
+            await("visible_fullscreen_back_hides_controls", 2_000) {
+                !activity.isFinishing && !activity.isDestroyed &&
+                    playerView.player === current && allControlsHidden(playerView)
+            }
+        }
+        press(activity, KeyEvent.KEYCODE_BACK)
     }
 
     private fun revealControls(activity: PlayerActivity) {
@@ -1274,12 +2603,12 @@ class PlaybackAuditInstrumentation : Instrumentation() {
         await("remote_controls_visible", 1_000) { playerViewFor(activity).isControllerFullyVisible }
     }
 
-    private fun press(dialog: Dialog, key: Int) {
+    private fun press(dialog: Dialog, key: Int, settleIdle: Boolean = true) {
         checkAudit(onMain { dialog.isShowing })
         val previousStage = stage
         await("dialog_window_has_input_focus", 1_500) { dialog.window?.decorView?.hasWindowFocus() == true }
         stage = previousStage
-        injectKey(key)
+        injectKey(key, settleIdle)
     }
 
     private fun injectKey(key: Int, settleIdle: Boolean = true) {
@@ -1294,8 +2623,10 @@ class PlaybackAuditInstrumentation : Instrumentation() {
     }
 
     private fun closeSheet(dialog: Dialog) {
-        press(dialog, KeyEvent.KEYCODE_BACK)
-        checkAudit(onMain { !dialog.isShowing })
+        press(dialog, KeyEvent.KEYCODE_BACK, settleIdle = false)
+        // The animated panel remains a live dialog until its exit draw finishes.
+        // An idle main thread alone does not guarantee that animation is complete.
+        await("dialog_back_dismisses_sheet", 2_000) { !dialog.isShowing }
     }
 
     private fun recordFailureFocus() {
@@ -1329,6 +2660,9 @@ class PlaybackAuditInstrumentation : Instrumentation() {
         report.putBoolean("mini_diagnostic_has_focus", mini?.hasFocus() == true)
         report.putBoolean("mini_diagnostic_shown", mini?.isShown == true)
         report.putBoolean("mini_diagnostic_blocks_descendants", mini?.descendantFocusability == ViewGroup.FOCUS_BLOCK_DESCENDANTS)
+        val preview = mini?.let { descendants(it).filterIsInstance<PlayerView>().singleOrNull() }
+        report.putBoolean("mini_diagnostic_video_blocks_descendants",
+            preview != null && !preview.isFocusable && preview.descendantFocusability == ViewGroup.FOCUS_BLOCK_DESCENDANTS)
         report.putBoolean("mini_diagnostic_focused_inside_body", insideBody)
         report.putBoolean("mini_diagnostic_root_retained", root.getChildAt(0) === originalBrowseRoot)
         report.putBoolean("mini_diagnostic_next_is_focused", insideBody &&

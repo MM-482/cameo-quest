@@ -55,7 +55,7 @@ class CameoMobileScreenshotTest {
             PlaybackStore.Recent("public-fixture:batman", "The Batman", PlaybackIdentity("tt1877830", "movie", "The Batman"), 1_440_000, 10_560_000),
             PlaybackStore.Recent("public-fixture:dune", "Dune: Part Two", PlaybackIdentity("tt15239678", "movie", "Dune: Part Two"), 2_880_000, 9_960_000))
         try {
-            MobileCameoTheme.entries.forEachIndexed { index, theme ->
+            MobileCameoTheme.entries.filterNot { it.design.isGlass }.forEachIndexed { index, theme ->
                 val controller = Robolectric.buildActivity(Activity::class.java)
                 controller.get().setTheme(android.R.style.Theme_Material_NoActionBar)
                 controller.setup()

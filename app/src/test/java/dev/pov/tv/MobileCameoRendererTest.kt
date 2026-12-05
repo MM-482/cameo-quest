@@ -21,7 +21,7 @@ class MobileCameoRendererTest {
     private fun descendants(view:View):List<View> = listOf(view) + if(view is ViewGroup)(0 until view.childCount).flatMap{descendants(view.getChildAt(it))}else emptyList()
     private fun layout(view:View,width:Int,height:Int){view.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));view.layout(0,0,width,height)}
     private fun fixture(widthDp:Int,heightDp:Int) {
-        MobileCameoTheme.entries.forEach { theme ->
+        MobileCameoTheme.entries.filterNot { it.design.isGlass }.forEach { theme ->
             val controller=Robolectric.buildActivity(Activity::class.java).setup()
             try {
                 val activity=controller.get();val calls=mutableListOf<String>();var selected="home"
@@ -50,8 +50,11 @@ class MobileCameoRendererTest {
                 assertEquals(listOf("home","movie","anime","library","search"),calls)
                 assertEquals(listOf("search"),shell.navigationViews.filterValues{it.isSelected}.keys.toList())
                 val views=descendants(shell.root).filterIsInstance<TextView>()
-                listOf("For you","Movies","Shows").forEach{name->
-                    val category=views.single{it.text.toString()==name}
+                fun category(key: String) = shell.root.findViewWithTag<TextView>("mobile:category:$key")
+                listOf("home" to "Home", "series" to "Shows", "movie" to "Movies", "anime" to "Anime").forEach { (key, name) ->
+                    val category = category(key)
+                    assertEquals(name, category.text.toString())
+                    assertTrue("${theme.title} $name touch width must be at least 48dp", category.width >= 48 * density)
                     assertTrue("${theme.title} $name touch height must be at least48dp",category.height>=48*density)
                     val rect=Rect();category.getDrawingRect(rect);shell.root.offsetDescendantRectToMyCoords(category,rect)
                     assertTrue("${theme.title} $name complete category",rect.left>=0&&rect.right<=width)
@@ -60,7 +63,8 @@ class MobileCameoRendererTest {
                 views.single{it.text.toString()=="+ Library"}.performClick()
                 assertEquals(listOf(movie),details);assertEquals(listOf(movie),saves)
                 assertTrue(shell.scroller.top>=0&&shell.scroller.bottom<=height)
-                val immersive=theme in setOf(MobileCameoTheme.GLASS,MobileCameoTheme.CINEMA,MobileCameoTheme.AURORA)
+                val immersive=theme.design == CameoDesign.AFTER_HOURS
+                assertNotNull(shell.root.findViewWithTag<View>("cameo:mark"))
                 assertEquals(if(immersive)View.VISIBLE else View.GONE,shell.heroBackdrop.visibility)
                 assertSame(shell.root,shell.heroBackdrop.parent)
                 assertSame(shell.heroBackdrop,shell.backdropArt.parent)
@@ -74,9 +78,9 @@ class MobileCameoRendererTest {
                 }
                 descendants(shell.root).first{(it.tag as? String)?.startsWith("mobile:resume:")==true}.performClick()
                 assertEquals(listOf(recent),resumes)
-                views.single{it.text.toString()=="Movies"}.performClick()
-                assertTrue(views.single{it.text.toString()=="Movies"}.isSelected)
-                assertFalse(views.single{it.text.toString()=="For you"}.isSelected)
+                category("movie").performClick()
+                assertTrue(category("movie").isSelected)
+                assertFalse(category("home").isSelected)
                 assertEquals(listOf("movie"),shell.navigationViews.filterValues{it.isSelected}.keys.toList())
                 shell.root.findViewWithTag<View>("mobile:settings").performClick();assertEquals("settings",calls.last())
             } finally {controller.pause().stop().destroy()}

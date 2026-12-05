@@ -31,13 +31,13 @@ import java.util.concurrent.ExecutorService
 @Config(sdk = [28], qualifiers = "w320dp-h640dp-port-mdpi")
 @LooperMode(LooperMode.Mode.PAUSED)
 class MobileThemePickerRendererTest {
-    @Test fun `compact phone has two natural portrait choices per row`() { fixture(320, 640) }
-    @Test @Config(qualifiers = "w416dp-h657dp-port-mdpi") fun `cover phone keeps two compact choices and one line names`() { fixture(416, 657) }
-    @Test @Config(qualifiers = "w657dp-h416dp-land-mdpi") fun `landscape phone fits more compact choices without stretching portrait art`() { fixture(657, 416) }
-    @Test @Config(qualifiers = "w816dp-h616dp-land-mdpi") fun `unfolded phone uses multiple natural portrait columns`() { fixture(816, 616) }
+    @Test fun `compact phone keeps a readable single column`() { fixture(320, 640, 1) }
+    @Test @Config(qualifiers = "w416dp-h657dp-port-mdpi") fun `cover phone keeps full width choices`() { fixture(416, 657, 1) }
+    @Test @Config(qualifiers = "w657dp-h416dp-land-mdpi") fun `landscape phone fits compact choices without stretching portrait art`() { fixture(657, 416, 3) }
+    @Test @Config(qualifiers = "w816dp-h616dp-land-mdpi") fun `unfolded phone uses two readable columns`() { fixture(816, 616, 2) }
 
     @Test @Config(qualifiers = "w657dp-h416dp-land-mdpi")
-    fun `actual mobile shell keeps landscape picker names above bottom navigation without scrolling`() {
+    fun `landscape keeps the first five choices in view and scrolls to the glass choices`() {
         MobileCameoTheme.entries.forEach { theme ->
             val controller = Robolectric.buildActivity(Activity::class.java)
             val activity = controller.get(); activity.setTheme(R.style.AppTheme)
@@ -53,7 +53,6 @@ class MobileThemePickerRendererTest {
                 MainActivity::class.java.getDeclaredMethod("mobilePageInsets", java.lang.Boolean.TYPE).apply { isAccessible = true }.invoke(main, false)
                 shell.body.setPadding(16, 16, 16, 16)
                 shell.body.addView(TextView(activity).apply { text = "Appearance"; textSize = 29f }, LinearLayout.LayoutParams(-1, 34))
-                shell.body.addView(TextView(activity).apply { text = "Choose a mobile appearance."; textSize = 12f }, LinearLayout.LayoutParams(-1, 36))
                 MobileThemePickerRenderer(activity).render(shell.body, theme) {}
                 // Reserve representative status/gesture space around the actual app canvas.
                 val window = FrameLayout(activity).apply { setPadding(0, 24, 0, 16); addView(shell.root, FrameLayout.LayoutParams(-1, -1)) }
@@ -63,14 +62,19 @@ class MobileThemePickerRendererTest {
                     window.layout(0, 0, 657, 416); shadowOf(Looper.getMainLooper()).idle()
                 }
                 assertEquals(0, shell.scroller.scrollY)
-                assertEquals(View.GONE, shell.root.findViewWithTag<View>("mobile:categories").visibility)
+                shell.root.findViewWithTag<View>("mobile:categories")?.let { assertEquals(View.GONE, it.visibility) }
+                shell.root.findViewWithTag<View>("mobile:category-divider")?.let { assertEquals(View.GONE, it.visibility) }
                 val navTop = bounds(window, shell.root.findViewWithTag<View>("mobile:bottom-nav")).top
-                MobileCameoTheme.entries.forEach { choice ->
+                MobileCameoTheme.selectable.filterNot { it.design.isGlass }.forEach { choice ->
                     val name = shell.body.findViewWithTag<TextView>("mobile-theme-name:${choice.name}")
                     assertEquals(1, name.lineCount)
                     assertTrue("${theme.title} keeps ${choice.title} caption fully above navigation", bounds(window, name).bottom <= navTop)
                     assertTrue("${choice.title} caption remains inside the scroll viewport", bounds(window, name).bottom <= bounds(window, shell.scroller).bottom)
                 }
+                val last = shell.body.findViewWithTag<TextView>("mobile-theme-name:DEEP_CURRENT")
+                val end = bounds(window, shell.scroller).bottom
+                shell.scroller.scrollBy(0, (bounds(window, last).bottom - end).coerceAtLeast(0))
+                assertTrue(bounds(window, last).bottom <= end)
             } finally {
                 for (name in listOf("worker", "images", "authWorker")) (MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.get(main) as ExecutorService).shutdownNow()
                 controller.pause().stop().destroy()
@@ -78,7 +82,7 @@ class MobileThemePickerRendererTest {
         }
     }
 
-    private fun fixture(width: Int, height: Int) {
+    private fun fixture(width: Int, height: Int, columns: Int) {
         ShadowInstrumentation.getInstrumentation().setInTouchMode(true)
         val controller = Robolectric.buildActivity(Activity::class.java)
         val activity = controller.get(); activity.setTheme(R.style.AppTheme)
@@ -97,16 +101,18 @@ class MobileThemePickerRendererTest {
             val grid = body.findViewWithTag<LinearLayout>("mobile-theme-grid")
             val rows = descendants(grid).filterIsInstance<LinearLayout>().filter { it.tag == "mobile-theme-row" }
             val cards = descendants(grid).filter { (it.tag as? String)?.startsWith("mobile-theme:") == true }
-            assertEquals(5, cards.size)
-            assertEquals(if (width < 600) 2 else MobileThemePickerRenderer.geometry(width - 32, height).columns, rows.first().childCount)
-            assertTrue("Wide phone layouts show more than two columns", width < 600 || rows.first().childCount > 2)
-            val firstBounds = bounds(grid, cards.first())
-            assertTrue("Preview cards stay compact instead of filling the full page", firstBounds.width() < width / 2)
+            assertEquals(8, cards.size)
+            assertEquals(listOf("Midnight Premiere", "Velvet House", "Deep Current"),
+                MobileCameoTheme.selectable.filter { it.design.isGlass }.map { it.title })
+            assertEquals(columns, rows.first().childCount)
+            assertTrue(cards.map { it.width }.distinct().size <= 2)
             assertEquals("Only the selected choice has a tick", 1, descendants(grid).count { it.tag == "mobile-theme-selected" })
+            assertTrue(cards.first().createAccessibilityNodeInfo().isChecked)
             cards.forEach { card ->
                 val rect = bounds(grid, card)
                 assertTrue("Each portrait card has a complete horizontal hit area", rect.left >= 0 && rect.right <= grid.width)
-                assertTrue(card.isClickable && card.width >= 48 && card.height >= 48)
+                assertTrue("${card.tag} has a full touch target (${card.width} × ${card.height})",
+                    card.isClickable && card.width >= 48 && card.height >= 48)
                 assertFalse("First touch must apply the theme", card.isFocusableInTouchMode)
             }
             MobileCameoTheme.entries.forEach { theme ->
@@ -128,10 +134,13 @@ class MobileThemePickerRendererTest {
             touch(first, imageRect.exactCenterX(), imageRect.exactCenterY())
             assertEquals(listOf(MobileCameoTheme.GLASS), applied)
             val second = cards[1]
-            val footer = body.findViewWithTag<TextView>("mobile-theme-name:CINEMA")
+            val footer = body.findViewWithTag<TextView>("mobile-theme-name:PEARL")
             val footerRect = bounds(second as ViewGroup, footer)
             touch(second, footerRect.exactCenterX(), footerRect.exactCenterY())
-            assertEquals(listOf(MobileCameoTheme.GLASS, MobileCameoTheme.CINEMA), applied)
+            assertEquals(listOf(MobileCameoTheme.GLASS, MobileCameoTheme.PEARL), applied)
+            val glass = cards.last()
+            touch(glass, glass.width / 2f, glass.height / 2f)
+            assertEquals(MobileCameoTheme.DEEP_CURRENT, applied.last())
         } finally { controller.pause().stop().destroy(); ShadowInstrumentation.getInstrumentation().setInTouchMode(false) }
     }
     private fun bounds(root: ViewGroup, view: View) = Rect(0, 0, view.width, view.height).also { root.offsetDescendantRectToMyCoords(view, it) }

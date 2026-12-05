@@ -5,7 +5,14 @@
         <item name="android:colorAccent">#65E2ED</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:windowBackground">#0B0D14</item>
+        <item name="android:windowBackground">#101014</item>
         <item name="android:windowNoTitle">true</item>
+    </style>
+    <!-- Laid over the app theme on a phone: Apple's iOS 27 tint (Accents / Blue, dark) for Android's own controls. -->
+    <style name="CameoPhoneKit">
+        <item name="android:colorAccent">#0091FF</item>
+        <item name="android:colorControlActivated">#0091FF</item>
+        <item name="android:textColorHighlight">#660091FF</item>
+        <item name="android:windowBackground">#000000</item>
     </style>
 </resources>

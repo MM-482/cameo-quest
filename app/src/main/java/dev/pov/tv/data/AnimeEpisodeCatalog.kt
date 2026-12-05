@@ -26,6 +26,12 @@ data class AnimeEpisodeCatalog(
 
 /** Uses only the metadata provider's explicit per-video mapping, checked against canonical S/E. */
 internal object AnimeEpisodeCatalogParser {
+    private data class EpisodeMapping(
+        val catalogNumber: Int,
+        val canonicalNumber: Pair<Int, Int>,
+        val metadata: JSONObject,
+    )
+
     fun parse(payload: JSONObject, anime: AnimeTitle, canonical: MediaItemData): AnimeEpisodeCatalog {
         val meta = payload.optJSONObject("meta") ?: unavailable()
         check(meta.optString("id") == "kitsu:${anime.kitsuId}" && meta.optString("kitsu_id") == anime.kitsuId &&
@@ -37,8 +43,7 @@ internal object AnimeEpisodeCatalogParser {
         if (anime.type == "movie") return AnimeEpisodeCatalog(anime, selected.copy(episodes = emptyList()), emptyList(),
             notice = "Anime movie. Playback and Trakt use this film's IMDb identity.")
         val videos = meta.optJSONArray("videos") ?: unavailable()
-        val canonicalEpisodes = canonical.episodes.associateBy { it.season to it.episode }
-        val candidates = (0 until videos.length()).mapNotNull { index ->
+        val mappings = (0 until videos.length()).mapNotNull { index ->
             val video = videos.optJSONObject(index) ?: return@mapNotNull null
             val number = video.positiveInt("episode") ?: return@mapNotNull null
             val videoId = video.optString("id")
@@ -50,26 +55,34 @@ internal object AnimeEpisodeCatalogParser {
             if (video.optString("imdb_id") != canonical.imdbId) return@mapNotNull null
             val season = video.nonNegativeInt("imdbSeason") ?: return@mapNotNull null
             val episode = video.positiveInt("imdbEpisode") ?: return@mapNotNull null
-            val verified = canonicalEpisodes[season to episode] ?: return@mapNotNull null
+            EpisodeMapping(number, season to episode, video)
+        }
+        // Count both claims before excluding any row so one conflict cannot conceal another.
+        val catalogCounts = mappings.groupingBy(EpisodeMapping::catalogNumber).eachCount()
+        val canonicalCounts = mappings.groupingBy(EpisodeMapping::canonicalNumber).eachCount()
+        val canonicalEpisodes = canonical.episodes.distinct().groupBy { it.season to it.episode }
+        val choices = mappings.sortedBy(EpisodeMapping::catalogNumber).mapNotNull { mapping ->
+            val number = mapping.catalogNumber
+            val canonicalNumber = mapping.canonicalNumber
+            if (catalogCounts[number] != 1 || canonicalCounts[canonicalNumber] != 1) return@mapNotNull null
+            val verified = canonicalEpisodes[canonicalNumber]?.singleOrNull() ?: return@mapNotNull null
+            val video = mapping.metadata
             AnimeEpisodeChoice(number, video.positiveInt("absoluteEpisode"),
                 video.string("title").ifBlank { verified.title }.ifBlank { "Episode $number" },
                 verified.released.ifBlank { video.string("released") },
                 artwork(video.string("thumbnail")).ifBlank { verified.thumbnail },
-                PlaybackIdentity(canonical.imdbId, "series", canonical.title, season, episode))
+                PlaybackIdentity(canonical.imdbId, "series", canonical.title, verified.season, verified.episode))
         }
-        // Conflicting local numbering or two catalog episodes pointing to the same canonical
-        // episode are unsafe. Exclude every conflicting record and report the missing mappings.
-        val uniqueCatalogNumbers = candidates.groupBy { it.catalogEpisode }.filterValues { it.size == 1 }.values.flatten()
-        val choices = uniqueCatalogNumbers.groupBy { it.identity.season to it.identity.episode }
-            .filterValues { it.size == 1 }.values.flatten().sortedBy { it.catalogEpisode }
-        val groups = choices.groupBy { it.identity.season }.toSortedMap().map { (season, episodes) ->
+        val bySeason = choices.groupBy { it.identity.season }
+        val seasons = bySeason.keys.sortedWith(compareBy<Int> { it == 0 }.thenBy { it })
+        val groups = seasons.map { season ->
             val label = when {
                 anime.category == "special" && season == 0 -> "Specials and OVAs"
                 anime.category == "special" -> "Special presentation · Season $season"
                 season == 0 -> "Specials"
                 else -> "Season $season"
             }
-            AnimeEpisodeGroup(label, season, episodes)
+            AnimeEpisodeGroup(label, season, bySeason.getValue(season))
         }
         val missing = videos.length() - choices.size
         val note = when {
@@ -78,8 +91,11 @@ internal object AnimeEpisodeCatalogParser {
             anime.category == "special" -> "Special or OVA presentation. Source searches and Trakt keep the original show episode numbers."
             else -> "Only this selected season or part is shown. Source searches and Trakt keep the original show episode numbers."
         }
-        val scopedEpisodes = choices.map { choice -> EpisodeData(choice.identity.season, choice.identity.episode,
-            choice.title, choice.released, choice.thumbnail) }
+        val scopedEpisodes = groups.flatMap { group ->
+            group.episodes.map { choice ->
+                EpisodeData(choice.identity.season, choice.identity.episode, choice.title, choice.released, choice.thumbnail)
+            }
+        }
         return AnimeEpisodeCatalog(anime, selected.copy(episodes = scopedEpisodes), groups, missing, note)
     }
 

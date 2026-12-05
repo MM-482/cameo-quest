@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="cameo_artwork_origin" type="id" />
+    <item name="cameo_artwork_request" type="id" />
+    <item name="cameo_edge_bounce" type="id" />
+    <item name="cameo_detail_artwork" type="id" />
+    <item name="cameo_text_enlarged" type="id" />
+    <item name="cameo_play_action" type="id" />
+    <item name="cameo_new_episode" type="id" />
+</resources>

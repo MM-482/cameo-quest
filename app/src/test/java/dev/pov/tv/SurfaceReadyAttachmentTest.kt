@@ -57,6 +57,38 @@ class SurfaceReadyAttachmentTest {
         assertEquals(1, h.lossRemovals)
     }
 
+    @Test fun `native loss rechecks a valid holder without stealing a pending handoff`() {
+        val h = Harness(persistent = true)
+        val session = h.session!!
+        val original = Target().apply { validSurface = true }
+        h.gate.request(session, original)
+
+        h.gate.reportOutputLoss(Any(), original)
+        h.gate.reportOutputLoss(session, Target())
+        assertTrue(h.cleared.isEmpty())
+        h.gate.reportOutputLoss(session, original)
+        assertEquals(listOf(original), h.cleared)
+        assertEquals(2, h.switches.size)
+        assertSame(original, h.switches.last().second)
+        h.callbacks.single().invoke()
+        assertEquals(2, h.switches.size)
+
+        val incoming = Target()
+        h.gate.request(session, incoming)
+        h.gate.reportOutputLoss(session, incoming)
+        assertEquals(listOf(original), h.cleared)
+        h.gate.reportOutputLoss(session, original)
+        assertEquals(listOf(original, original), h.cleared)
+        assertEquals(2, h.switches.size)
+
+        incoming.validSurface = true
+        h.callbacks.last().invoke()
+        h.gate.reportOutputLoss(session, original)
+        assertEquals(3, h.switches.size)
+        assertSame(incoming, h.outgoing)
+        assertEquals(listOf(original, original), h.cleared)
+    }
+
     @Test fun `persistent old surface callbacks cannot clear or reattach replacement target`() {
         val h = Harness(persistent = true)
         val old = Target().apply { validSurface = true }
@@ -77,6 +109,59 @@ class SurfaceReadyAttachmentTest {
         assertEquals(2, h.switches.size)
         assertEquals(2, h.removals)
         assertEquals(2, h.lossRemovals)
+    }
+
+    @Test fun `canceled incoming target preserves outgoing loss observation and recovers only after cancel`() {
+        val h = Harness(persistent = true)
+        val original = Target().apply { validSurface = true }
+        val incoming = Target()
+        h.gate.request(h.session!!, original)
+        val originalReady = h.callbacks.single()
+        val originalLost = h.lossCallbacks.single()
+        h.gate.request(h.session!!, incoming)
+        val canceledReady = h.callbacks.last()
+
+        assertEquals(0, h.lossRemovals)
+        original.validSurface = false
+        originalLost()
+        assertEquals(listOf(original), h.cleared)
+        original.validSurface = true
+        originalReady()
+        h.gate.request(h.session!!, original)
+        assertEquals(1, h.switches.size)
+
+        h.gate.cancel(incoming)
+        assertEquals(2, h.switches.size)
+        assertSame(original, h.outgoing)
+        assertEquals(1, h.removals)
+        assertEquals(1, h.lossRemovals)
+        incoming.validSurface = true
+        canceledReady()
+        originalReady()
+        assertEquals(2, h.switches.size)
+    }
+
+    @Test fun `explicit outgoing detach retires its observer while a pending target proceeds`() {
+        val h = Harness(persistent = true)
+        val old = Target().apply { validSurface = true }
+        val incoming = Target()
+        h.gate.request(h.session!!, old)
+        val staleReady = h.callbacks.single()
+        val staleLost = h.lossCallbacks.single()
+        h.gate.request(h.session!!, incoming)
+
+        h.gate.cancel(old)
+        staleLost()
+        staleReady()
+        assertTrue(h.cleared.isEmpty())
+        assertEquals(1, h.removals)
+        assertEquals(1, h.lossRemovals)
+
+        incoming.validSurface = true
+        h.callbacks.last().invoke()
+        assertEquals(2, h.switches.size)
+        assertSame(incoming, h.outgoing)
+        assertEquals(1, h.removals)
     }
 
     @Test fun `active surface observer closes on replacement session without reviving old player`() {

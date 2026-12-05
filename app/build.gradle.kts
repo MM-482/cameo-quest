@@ -10,8 +10,8 @@ android {
         applicationId = "dev.pov.tv"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.4.0-preview"
+        versionCode = 13
+        versionName = "0.4.5"
         testInstrumentationRunner = "dev.pov.tv.PlaybackAuditInstrumentation"
     }
     buildFeatures { buildConfig = true }
@@ -21,6 +21,36 @@ android {
     }
     buildTypes {
         release { isMinifyEnabled = false }
+        // The same code and resources as the debug preview, packaged for the Hisense TV: not debuggable, so
+        // Android runs it fully compiled instead of in its slower debugging mode; 32-bit ARM libraries only
+        // (the TV's own kind), which makes the package a quarter of the size; signed with the same local key,
+        // so it installs over the preview and keeps every setting. Nothing is shrunk or renamed.
+        create("hisense") {
+            initWith(getByName("release"))
+            isDebuggable = false
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
+            ndk { abiFilters += "armeabi-v7a" }
+            matchingFallbacks += "release"
+        }
+        // Universal, signed distribution for Android TV, phones, and foldables.
+        create("distribution") {
+            initWith(getByName("release"))
+            isDebuggable = false
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+        }
+
+        // The same again for a current phone or foldable (the Galaxy Z Fold): 64-bit ARM libraries, which is all
+        // such a phone accepts. Not debuggable, same local signing key, nothing shrunk or renamed.
+        create("phone") {
+            initWith(getByName("release"))
+            isDebuggable = false
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
+            ndk { abiFilters += "arm64-v8a" }
+            matchingFallbacks += "release"
+        }
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
     packaging { resources.excludes += setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*") }
@@ -36,6 +66,8 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-dash:1.8.0")
     implementation("androidx.media3:media3-ui:1.8.0")
     implementation("androidx.media3:media3-session:1.8.0")
+    // QR codes on the TV sign-in screens, so a phone can open the sign-in page without typing.
+    implementation("com.google.zxing:core:3.5.3")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.16")
 }

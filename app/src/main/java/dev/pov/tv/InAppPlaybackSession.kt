@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
@@ -24,6 +25,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -37,6 +39,7 @@ import androidx.media3.ui.PlayerView
 import dev.pov.tv.data.PlaybackIdentity
 import dev.pov.tv.data.SecureStore
 import dev.pov.tv.data.TraktApi
+import dev.pov.tv.subtitles.Media3SubtitleParserFactory
 import org.json.JSONObject
 import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
@@ -55,7 +58,19 @@ object InAppPlaybackSession {
     private var targetView: WeakReference<PlayerView>? = null
     private lateinit var history: PlaybackStore
     private lateinit var trakt: TraktApi
+    internal var profileId: String = CameoProfiles.DEFAULT_ID
+        private set
     private var sourceUrl = ""
+    /** Every byte Media3 has received from the network, for telling a slow source from a slow player. */
+    internal val deliveredBytes = java.util.concurrent.atomic.AtomicLong()
+    private val deliveryCounter = object : androidx.media3.datasource.TransferListener {
+        override fun onTransferInitializing(source: DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) = Unit
+        override fun onTransferStart(source: DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) = Unit
+        override fun onBytesTransferred(source: DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
+            if (isNetwork && bytesTransferred > 0) deliveredBytes.addAndGet(bytesTransferred.toLong())
+        }
+        override fun onTransferEnd(source: DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) = Unit
+    }
     private var sourceHeaders: Map<String, String> = emptyMap()
     private var sourceKey = ""
     private var identity: PlaybackIdentity? = null
@@ -99,11 +114,14 @@ object InAppPlaybackSession {
     private var backgroundPause = false
     private val listeners = linkedSetOf<() -> Unit>()
     private val handler = Handler(Looper.getMainLooper())
+    private val videoHandoff = PlaybackVideoHandoff(handler)
+    private val vlcPausedPicture = PlaybackFramePicture()
+    private var retireVlcPicture: Runnable? = null
     private val surfaceAttachment = SurfaceReadyAttachment<Player, PlayerView>(
         currentSession = { player?.takeUnless { releasing } },
         isReady = { view ->
             val current = player
-            if (current is ExoPlayer) Media3VideoLayout.prime(view, current.videoSize)
+            current?.let { Media3VideoLayout.prime(view, it.videoSize) }
             val surface = view.videoSurfaceView as? SurfaceView
             view.isAttachedToWindow && view.isShown && view.windowVisibility == View.VISIBLE &&
                 view.isLaidOut && !view.isLayoutRequested && view.width > 0 && view.height > 0 &&
@@ -120,6 +138,7 @@ object InAppPlaybackSession {
                 val content = view.findViewById<View>(androidx.media3.ui.R.id.exo_content_frame)
                 videoBindingGeometry[view] = VideoBindingGeometry(surface.width, surface.height,
                     surface.holder.surfaceFrame.width(), surface.holder.surfaceFrame.height(), content.width, content.height)
+                videoHandoff.expectOutput(exo, view)
             }
             if (previous === view) {
                 if (view.player !== exo) view.player = exo
@@ -134,6 +153,7 @@ object InAppPlaybackSession {
             }
             previous?.keepScreenOn = false
             targetView = WeakReference(view)
+            if (exo is LibVlcPlayer && canKeepVlcPausedPicture(exo)) vlcPausedPicture.showOn(view)
             videoBindingGeometry[view]?.layoutRequestedAfterBinding = view.isLayoutRequested ||
                 view.videoSurfaceView?.isLayoutRequested == true
             view.keepScreenOn = exo.isPlaying
@@ -147,7 +167,9 @@ object InAppPlaybackSession {
             val callback = object : SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: SurfaceHolder) = Unit
                 override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
-                override fun surfaceDestroyed(holder: SurfaceHolder) { lost() }
+                // The framework reports this from inside the content frame's window-visibility or detach walk.
+                // Output views released by the loss leave their parent only after that walk has finished.
+                override fun surfaceDestroyed(holder: SurfaceHolder) { CameoViewRemoval.duringTreeWalk { lost() } }
             }
             holder?.addCallback(callback)
             ({ holder?.removeCallback(callback) })
@@ -158,6 +180,7 @@ object InAppPlaybackSession {
             // Clear once now; the persistent readiness observer rebinds once the
             // replacement has real dimensions. Playback/position remain untouched.
             if (targetView?.get() === view && view.player === exo) {
+                videoHandoff.detach(view)
                 (view.videoSurfaceView as? SurfaceView)?.let(exo::clearVideoSurfaceView)
                 videoSurfaceLossCount++
             }
@@ -175,6 +198,8 @@ object InAppPlaybackSession {
         schedule = { handler.postDelayed(it, 350) },
         cancel = { handler.removeCallbacks(it) },
         onBackground = {
+            videoHandoff.clear()
+            clearVlcPausedPicture()
             val current = player
             resumeAfterBackground = current != null && current.playWhenReady &&
                 current.playbackState != Player.STATE_ENDED && current.playerError == null && error == null
@@ -194,7 +219,7 @@ object InAppPlaybackSession {
         if (application != null) return
         val app = context.applicationContext as Application
         application = app
-        history = PlaybackStore(app)
+        history = PlaybackStore(app, CameoProfiles.DEFAULT_ID)
         trakt = TraktApi(SecureStore(app))
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: Activity) { foregroundGate.started(activity) }
@@ -218,6 +243,18 @@ object InAppPlaybackSession {
     internal fun start(context: Context, intent: Intent, saved: Bundle? = null): Boolean {
         initialize(context)
         startFailure = null
+        val activeProfile = CameoProfiles.activeId(context)
+        val requestedProfile = saved?.getString(CameoProfiles.PLAYBACK_EXTRA)
+            ?: intent.getStringExtra(CameoProfiles.PLAYBACK_EXTRA) ?: activeProfile
+        if (requestedProfile != activeProfile) {
+            startFailure = "This video belongs to a different Cameo profile. Switch profiles and open the video again."
+            return false
+        }
+        val selectedIdentity = try { intent.getStringExtra("identity")?.let { PlaybackIdentity.fromJson(JSONObject(it)) } } catch (_: Exception) { null }
+        if (!CameoKidsMode(context).permits(requestedProfile, selectedIdentity)) {
+            startFailure = "This title is unavailable in Kids mode."
+            return false
+        }
         val address = intent.getStringExtra("url").orEmpty()
         val uri = try { Uri.parse(address) } catch (_: RuntimeException) { null }
         if (uri == null || !MediaAddressPolicy.accepts(address)) return false
@@ -229,12 +266,14 @@ object InAppPlaybackSession {
             return false
         }
         stopInternal(notify = false)
+        profileId = requestedProfile
+        history = PlaybackStore(context, profileId)
         videoSurfaceLossCount = 0; videoSurfaceRebindCount = 0; videoTargetSwitchCount = 0
         sourceUrl = address
         sourceHeaders = request?.headers ?: emptyMap()
         sourceKey = intent.getStringExtra("key").orEmpty()
         title = intent.getStringExtra("title").orEmpty()
-        identity = try { intent.getStringExtra("identity")?.let { PlaybackIdentity.fromJson(JSONObject(it)) } } catch (_: Exception) { null }
+        identity = selectedIdentity
         val position = (saved?.getLong("position") ?: intent.getLongExtra("resume", 0L)).coerceAtLeast(0)
         remotePercent = saved?.getDouble("remotePercent") ?: if (position == 0L) intent.getDoubleExtra("resume_percent", 0.0) else 0.0
         if (!remotePercent.isFinite() || remotePercent !in 0.0..100.0) remotePercent = 0.0
@@ -244,15 +283,23 @@ object InAppPlaybackSession {
         error = null
         lastSyncAction = ""
         lastSyncAt = 0L
-        val preferences = PlaybackPreferences(context)
+        val preferences = PlaybackPreferences(context, profileId)
+        // "engine_override" comes from the player when it found AV1 after opening in VLC (see PlayerActivity).
         engine = saved?.getString("engine")?.let { value -> PlaybackEngine.entries.firstOrNull { it.name == value } }
+            ?: intent.getStringExtra("engine_override")?.let { value -> PlaybackEngine.entries.firstOrNull { it.name == value } }
             ?: preferences.selectedEngine
-        val route = PlaybackEngineRouting.choose(engine, address, sourceHeaders.isNotEmpty())
+        val route = PlaybackEngineRouting.choose(engine, address, sourceHeaders.isNotEmpty(),
+            videoName = intent.getStringExtra("video_name"), hardwareAv1 = CameoAutoSource.hardwareAv1)
         engine = route.engine
         engineNotice = route.notice
+        val seriesTracks = SeriesTrackPreferences(application!!, profileId).get(identity)
         val exo: Player = try {
-            if (engine == PlaybackEngine.VLC) LibVlcPlayer(NativeVlcDriver(application!!), preferences.subtitleLanguage)
-            else createMedia3Player()
+            if (engine == PlaybackEngine.VLC) {
+                val subtitleLanguage = if (preferences.subtitlesOff) NativeVlcDriver.NO_SUBTITLES
+                    else seriesTracks.subtitleLanguage ?: preferences.subtitleLanguage
+                LibVlcPlayer(NativeVlcDriver(application!!, allowRetainedOutput = !hasProtectedHeaders,
+                    preferredAudioLanguage = seriesTracks.audio ?: preferences.audioLanguage), subtitleLanguage)
+            } else createMedia3Player()
         } catch (_: LinkageError) {
             startFailure = "The embedded VLC engine is unavailable on this device. Choose Media3 in Settings."
             sourceHeaders = emptyMap()
@@ -267,20 +314,23 @@ object InAppPlaybackSession {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         mediaSession = MediaSession.Builder(application!!, exo).setSessionActivity(openApp).build()
         configureSessionListener(exo)
-        val captions=runCatching{CaptionSessionStore(application!!).restore(identity,sourceKey)}.getOrElse {
+        val captions=runCatching{CaptionSessionStore(application!!, profileId).restore(identity,sourceKey)}.getOrElse {
             engineNotice="Saved subtitle choices could not be read. They have been preserved; you can still select subtitles for this video."
             null
         }
         val item=MediaItem.Builder().setUri(address).setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
         captions?.configuration?.let{item.setSubtitleConfigurations(listOf(it))}
         exo.setMediaItem(item.build(), position)
-        val initialTracks = parameters ?: exo.trackSelectionParameters.buildUpon()
+        val initialTracks = parameters ?: seriesTracks.apply(exo.trackSelectionParameters.buildUpon()
+            .apply { preferences.audioLanguage?.let { setPreferredAudioLanguage(it) } }
             .setPreferredTextLanguage(preferences.subtitleLanguage)
-            .setSelectUndeterminedTextLanguage(false).build()
+            .setSelectUndeterminedTextLanguage(false).build())
         val captionTracks=if(captions!=null)initialTracks.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT,!captions.enabled)
-            .apply{captions.configuration?.let{setPreferredTextLanguage(it.language);setSelectUndeterminedTextLanguage(true)}}.build()else initialTracks
+            .apply{captions.configuration?.let{setPreferredTextLanguage(it.language);setSelectUndeterminedTextLanguage(true)}}.build()
+            else if(parameters==null&&preferences.subtitlesOff)initialTracks.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT,true).build()
+            else initialTracks
         exo.trackSelectionParameters = if (exo is ExoPlayer) Media3DecoderPolicy.trackParameters(captionTracks) else captionTracks
-        exo.prepare()
+        if (exo.playerError == null) exo.prepare()
         if(exo is LibVlcPlayer&&captions!=null)exo.restoreSubtitleDelay(captions.offsetMicros)
         exo.setPlaybackSpeed(saved?.getFloat("speed",1f)?.coerceIn(.5f,2f)?:1f)
         exo.playWhenReady = shouldPlay
@@ -321,19 +371,29 @@ object InAppPlaybackSession {
         renderers.setMediaCodecSelector(Media3DecoderPolicy.selector())
         if (Media3DecoderPolicy.affected()) renderers.setEnableDecoderFallback(true)
         val builder = ExoPlayer.Builder(application!!, renderers)
-        if (sourceHeaders.isNotEmpty()) {
+        val mediaSources = if (sourceHeaders.isNotEmpty()) {
             val headers = sourceHeaders.toMap()
-            builder.setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(application!!,
+            DefaultMediaSourceFactory(DefaultDataSource.Factory(application!!,
                 DataSource.Factory { if(ProtectedPlaybackRequests.approved(sourceUrl))ProtectedHttpDataSource(headers)
-                    else OriginBoundHttpDataSource(sourceUrl,headers) })))
+                    else OriginBoundHttpDataSource(sourceUrl,headers) }).setTransferListener(deliveryCounter))
+        } else DefaultMediaSourceFactory(DefaultDataSource.Factory(application!!).setTransferListener(deliveryCounter))
+        if (CameoDevice.isTelevision(application!!)) {
+            // TV cadence is an explicit preference and should have one owner.
+            builder.setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
         }
         return builder
+            .setMediaSourceFactory(mediaSources.setSubtitleParserFactory(Media3SubtitleParserFactory))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(10_000).build()
     }
 
     private fun configureSessionListener(exo: Player) {
+        if (exo is ExoPlayer) exo.addAnalyticsListener(object : AnalyticsListener {
+            override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
+                if (isCurrent(exo)) videoHandoff.rendered(exo, output, renderTimeMs)
+            }
+        })
         exo.addListener(object : Player.Listener {
             override fun onTracksChanged(tracks: Tracks) {
                 if (!isCurrent(exo) || enforceVideoCompatibility(exo, tracks)) return
@@ -347,13 +407,22 @@ object InAppPlaybackSession {
                 if (isPlaying && enforceVideoCompatibility(exo)) return
                 targetView?.get()?.keepScreenOn = isPlaying
                 // Buffering is not a user pause. Only genuine playback starts are recorded here.
-                if (isPlaying && exo.duration > 0) { saveLocal(); sync("start") }
+                if (isPlaying && exo.duration > 0) {
+                    val app = application
+                    if (app != null && sourceKey.isNotBlank() && CameoProfiles.activeId(app) == profileId)
+                        CameoMovieNight(app).started(identity)
+                    saveLocal(); sync("start")
+                }
                 notifyChanged()
             }
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (!isCurrent(exo)) return
                 if (playWhenReady && enforceVideoCompatibility(exo)) return
                 if (!backgroundPause && !playWhenReady) resumeAfterBackground = false
+                if (exo is LibVlcPlayer) {
+                    if (!playWhenReady) videoHandoff.clear()
+                    if (playWhenReady) retireVlcPausedPictureAfterResume(exo) else rememberVlcPausedPicture(exo)
+                }
                 if (!playWhenReady && exo.playbackState != Player.STATE_ENDED && exo.duration > 0) {
                     saveLocal(); sync("pause")
                 }
@@ -367,22 +436,48 @@ object InAppPlaybackSession {
             override fun onPlaybackStateChanged(state: Int) {
                 if (!isCurrent(exo)) return
                 if (state != Player.STATE_ENDED && enforceVideoCompatibility(exo)) return
+                if (state == Player.STATE_ENDED || state == Player.STATE_IDLE) {
+                    videoHandoff.clear()
+                    clearVlcPausedPicture()
+                }
                 if (state == Player.STATE_READY && remotePercent > 0 && exo.duration > 0) {
                     val percent = remotePercent
                     remotePercent = 0.0
                     exo.seekTo((exo.duration * percent / 100).toLong())
-                }
+                } else if (state == Player.STATE_READY && exo is LibVlcPlayer) rememberVlcPausedPicture(exo)
                 if (state == Player.STATE_ENDED) {
                     saveLocal(); sync("stop")
                     volumeBoost.resetGain()
                     targetView?.get()?.keepScreenOn = false
                     handler.removeCallbacks(checkpoint)
-                    if(CameoPlaybackQueue.hasNext())handler.post { if(isCurrent(exo)&&exo.playbackState==Player.STATE_ENDED)CameoPlaybackQueue.onPlaybackEnded() }
+                    val app = application
+                    if (app != null && !CameoKidsMode(app).isChild(profileId) && CameoPlaybackQueue.hasNext()) handler.post {
+                        if (isCurrent(exo) && exo.playbackState == Player.STATE_ENDED &&
+                            !CameoKidsMode(app).isChild(profileId)) CameoPlaybackQueue.onPlaybackEnded()
+                    }
                 }
                 notifyChanged()
             }
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (isCurrent(exo)) {
+                    videoHandoff.clear()
+                    clearVlcPausedPicture()
+                }
+            }
+            override fun onRenderedFirstFrame() {
+                if (!isCurrent(exo) || exo !is LibVlcPlayer) return
+                val view = targetView?.get()
+                val surface = view?.videoSurfaceView as? SurfaceView
+                val output = surface?.let(exo::retainedVideoSurface)
+                if (view != null && output != null && ownsVideoTarget(view)) {
+                    videoHandoff.retainedFrameComposed(exo, view, output)
+                }
+                rememberVlcPausedPicture(exo)
+            }
             override fun onPlayerError(failure: PlaybackException) {
                 if (!isCurrent(exo)) return
+                videoHandoff.clear()
+                clearVlcPausedPicture()
                 if (error !is VideoCompatibilityException) error = failure
                 saveLocal(); sync("pause")
                 exo.pause()
@@ -393,7 +488,106 @@ object InAppPlaybackSession {
         })
     }
 
+    private fun canKeepVlcPausedPicture(exo: LibVlcPlayer): Boolean =
+        isCurrent(exo) && !resumeAfterBackground && !backgroundPause && !hasProtectedHeaders && !exo.retainsVideoOutput &&
+            exo.remoteOutputName == null && !exo.playWhenReady && exo.playerError == null
+
+    internal fun rememberPausedVideoForHandoff() {
+        (player as? LibVlcPlayer)?.let(::rememberVlcPausedPicture)
+    }
+
+    internal fun prepareVideoHandoff(
+        source: PlayerView?,
+        toFullscreen: Boolean,
+        onCancelled: () -> Unit,
+        navigate: () -> Unit,
+    ) {
+        val current = player
+        if (current == null || source == null || !ownsVideoTarget(source) || !current.isPlaying || hasProtectedHeaders) {
+            navigate()
+            return
+        }
+        when (current) {
+            is ExoPlayer -> {
+                val format = current.videoFormat
+                if (current.videoSize.width > 0 && format != null && format.drmInitData == null &&
+                    current.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO) &&
+                    (current.videoDecoderCounters?.renderedOutputBufferCount ?: 0) > 0) {
+                    videoHandoff.prepare(current, source, toFullscreen, onCancelled, navigate)
+                    return
+                }
+            }
+            is LibVlcPlayer -> {
+                val surface = source.videoSurfaceView as? SurfaceView
+                val retained = surface?.let(current::retainedVideoSurface)
+                // Without a retained output (Android 12 and older) VLC restarts its decoder on the new surface;
+                // the last picture covers that restart instead of a black frame.
+                if (current.renderedOutputFrames > 0 && current.remoteOutputName == null &&
+                    !resumeAfterBackground && !backgroundPause && current.playerError == null) {
+                    videoHandoff.prepare(current, source, toFullscreen, onCancelled, navigate, retained)
+                    return
+                }
+            }
+        }
+        navigate()
+    }
+
+    internal fun presentVideoHandoff(view: PlayerView, fullscreen: Boolean) = videoHandoff.present(view, fullscreen)
+    internal fun cancelPreparingVideoHandoff(view: PlayerView) = videoHandoff.cancelPreparing(view)
+    private fun rememberVlcPausedPicture(exo: LibVlcPlayer) {
+        if (!canKeepVlcPausedPicture(exo) || exo.playbackState != Player.STATE_READY ||
+            exo.nativeIsPlaying || exo.nativePausePending || exo.nativeVideoTrack < 0) return
+        val source = targetView?.get()?.takeIf { ownsVideoTarget(it) } ?: return
+        vlcPausedPicture.capture(source) {
+            if (canKeepVlcPausedPicture(exo)) {
+                targetView?.get()?.takeIf { it !== source && ownsVideoTarget(it) }?.let { vlcPausedPicture.showOn(it) }
+            }
+        }
+    }
+
+    private fun retireVlcPausedPictureAfterResume(exo: LibVlcPlayer) {
+        if (!vlcPausedPicture.isShowing) {
+            clearVlcPausedPicture()
+            return
+        }
+        val previousFrames = exo.renderedOutputFrames
+        val deadline = SystemClock.elapsedRealtime() + 600
+        retireVlcPicture?.let(handler::removeCallbacks)
+        val release = object : Runnable {
+            override fun run() {
+                if (!isCurrent(exo) || !exo.playWhenReady) { retireVlcPicture = null; return }
+                val frames = exo.renderedOutputFrames
+                val newPicture = exo.nativeSurfacesReady && (frames > previousFrames || frames in 1 until previousFrames)
+                if (newPicture || SystemClock.elapsedRealtime() >= deadline) clearVlcPausedPicture()
+                else handler.postDelayed(this, 33)
+            }
+        }
+        retireVlcPicture = release
+        handler.post(release)
+    }
+
+    private fun clearVlcPausedPicture() {
+        retireVlcPicture?.let(handler::removeCallbacks)
+        retireVlcPicture = null
+        vlcPausedPicture.clear()
+    }
+
+    internal fun vlcOutputRouteChanged(exo: LibVlcPlayer) {
+        if (isCurrent(exo)) {
+            videoHandoff.clear()
+            clearVlcPausedPicture()
+        }
+    }
+
+    internal fun vlcLocalOutputLost(exo: LibVlcPlayer, surface: SurfaceView) {
+        val view = targetView?.get() ?: return
+        if (isCurrent(exo) && view.player === exo && view.videoSurfaceView === surface) {
+            surfaceAttachment.reportOutputLoss(exo, view)
+        }
+    }
+
     internal fun matches(intent: Intent): Boolean = player != null &&
+        (intent.getStringExtra(CameoProfiles.PLAYBACK_EXTRA) ?: profileId) == profileId &&
         sourceUrl == intent.getStringExtra("url").orEmpty() && sourceKey == intent.getStringExtra("key").orEmpty()
 
     fun attachPlayerView(view: PlayerView) {
@@ -402,11 +596,13 @@ object InAppPlaybackSession {
             view.keepScreenOn = exo.isPlaying
             return
         }
-        if (exo is ExoPlayer) Media3VideoLayout.prime(view, exo.videoSize)
+        Media3VideoLayout.prime(view, exo.videoSize)
         surfaceAttachment.request(exo, view)
     }
 
     fun detachPlayerView(view: PlayerView) {
+        videoHandoff.detach(view)
+        vlcPausedPicture.detach(view)
         surfaceAttachment.cancel(view)
         if (targetView?.get() === view) targetView = null
         if (view.player != null) view.player = null
@@ -414,19 +610,29 @@ object InAppPlaybackSession {
         view.keepScreenOn = false
     }
 
-    fun retry() {
+    fun retry(forceReopen: Boolean = false) {
         val exo = player ?: return
         // A decoder capability failure is deterministic for this copy; don't restart audio only.
         if (error is VideoCompatibilityException) { notifyChanged(); return }
+        val resumeAt = exo.currentPosition.coerceAtLeast(0L)
         error = null
-        exo.prepare(); exo.play()
+        if (forceReopen && exo is LibVlcPlayer) {
+            exo.retryCurrentInput()
+        } else {
+            if (forceReopen) exo.currentMediaItem?.let { exo.setMediaItem(it, resumeAt) }
+            exo.prepare()
+            exo.play()
+        }
         restartCheckpoint()
         notifyChanged()
     }
 
     fun stop() = stopInternal(notify = true)
     internal fun pauseForSleepTimer() {resumeAfterBackground=false;backgroundPause=false;player?.pause();notifyChanged()}
-    internal fun rememberSubtitleEnabled(enabled:Boolean) {application?.let{app->runCatching{CaptionSessionStore(app).setEnabled(identity,sourceKey,enabled)}}}
+    internal fun rememberSeriesTrack(choice: PlayerTrackChoice) {
+        application?.let { SeriesTrackPreferences(it, profileId).remember(identity, choice) }
+    }
+    internal fun rememberSubtitleEnabled(enabled:Boolean) {application?.let{app->runCatching{CaptionSessionStore(app, profileId).setEnabled(identity,sourceKey,enabled)}}}
 
     private fun stopInternal(notify: Boolean) {
         if(notify) { PlaybackSleepTimer.cancel(); CameoPlaybackQueue.clear() }
@@ -439,6 +645,8 @@ object InAppPlaybackSession {
             }
         }
         releasing = true
+        videoHandoff.clear()
+        clearVlcPausedPicture()
         surfaceAttachment.cancelAll()
         handler.removeCallbacks(checkpoint)
         resumeAfterBackground = false
@@ -456,6 +664,7 @@ object InAppPlaybackSession {
     internal fun saveState(out: Bundle) {
         out.putFloat("speed",player?.playbackParameters?.speed?:1f)
         val exo = player ?: return
+        out.putString(CameoProfiles.PLAYBACK_EXTRA, profileId)
         out.putLong("position", exo.currentPosition.coerceAtLeast(0))
         out.putBoolean("playWhenReady", exo.playWhenReady && exo.playbackState != Player.STATE_ENDED)
         out.putDouble("remotePercent", remotePercent)
@@ -467,6 +676,7 @@ object InAppPlaybackSession {
     internal fun currentIntent(context: Context): Intent? {
         val exo = player ?: return null
         return Intent(context, PlayerActivity::class.java).putExtra("reuse_session", true)
+            .putExtra(CameoProfiles.PLAYBACK_EXTRA, profileId)
             .putExtra("url", sourceUrl).putExtra("title", title).putExtra("key", sourceKey)
             .putExtra("resume", exo.currentPosition).putExtra("resume_percent", remotePercent)
             .putExtra("playWhenReady", exo.playWhenReady)
@@ -500,7 +710,7 @@ object InAppPlaybackSession {
     }
     private fun rememberCaption(uri:Uri,name:String,language:String?,mime:String,offset:Long) {
         val app=application?:return
-        if(!runCatching{CaptionSessionStore(app).remember(identity,sourceKey,uri,name,language,mime,offset)}.getOrDefault(false))
+        if(!runCatching{CaptionSessionStore(app, profileId).remember(identity,sourceKey,uri,name,language,mime,offset)}.getOrDefault(false))
             engineNotice="Subtitle loaded for this session. Its saved preference could not be updated."
     }
 
@@ -578,10 +788,15 @@ object InAppPlaybackSession {
         if (sourceKey.isBlank()) return
         val exo = player ?: return
         if (exo.duration <= 0) return
-        try { history.save(sourceKey, title, identity, exo.currentPosition.coerceAtLeast(0), exo.duration) }
+        try {
+            history.save(sourceKey, title, identity, exo.currentPosition.coerceAtLeast(0), exo.duration)
+            application?.let { CameoTvWatchNext.request(it) }
+        }
         catch (_: Exception) { /* Preserve playback if local storage is unavailable. */ }
     }
     private fun sync(action: String) {
+        // The connected tracker is shared with the original viewing profile.
+        if (profileId != CameoProfiles.DEFAULT_ID) return
         // Add-on and server IDs/episode aliases are not verified external tracker identities.
         if(identity?.catalogNamespace?.isNotBlank()==true || identity?.imdbId?.matches(Regex("tt[0-9]+"))!=true)return
         if (error is VideoCompatibilityException) return
@@ -605,10 +820,11 @@ object InAppPlaybackSession {
         if (action == lastSyncAction && now - lastSyncAt < 3_000) return
         lastSyncAction = action; lastSyncAt = now
         val accountRevision = try { trakt.accountRevision() } catch (_: Exception) { return }
-        val revision = try { if (action != "start") history.queue(media, percent, action) else null } catch (_: Exception) { null }
+        val eventStore = history
+        val revision = try { if (action != "start") eventStore.queue(media, percent, action) else null } catch (_: Exception) { null }
         syncWorker.execute {
             try {
-                if (trakt.progressForAccount(media, percent, action, accountRevision) && revision != null) history.acknowledge(media, revision)
+                if (trakt.progressForAccount(media, percent, action, accountRevision) && revision != null) eventStore.acknowledge(media, revision)
             } catch (_: Exception) { /* Pending progress retries at a future app launch. */ }
         }
     }

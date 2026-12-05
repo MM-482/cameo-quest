@@ -106,7 +106,7 @@ class AddonCatalogApi internal constructor(private val store: AddonStore,
             }.orEmpty()
             val title = hints?.text("filename").orEmpty().ifBlank { stream.text("description").lineSequence().firstOrNull().orEmpty() }
                 .ifBlank { stream.text("title") }.ifBlank { stream.text("name") }.ifBlank { "Video source" }.take(500)
-            if (identity.type == "series" && EpisodeFilename.isExplicitMismatch(title, identity.season, identity.episode)) return@mapNotNull null
+            if (EpisodeFilename.isSourceMismatch(title, identity, url)) return@mapNotNull null
             SourceItem(title, addon.name, hash, if (stream.has("fileIdx")) stream.optInt("fileIdx", -1).takeIf { it >= 0 } else null,
                 url, detail = stream.text("description").take(1000), requestHeaders = headers, sourceAddonId = addon.id, resourceType = identity.type, resourceId = id,
                 requestIdentity = SourceRequestIdentity(identity.catalogNamespace, identity.imdbId, identity.type, id, identity.season, identity.episode))

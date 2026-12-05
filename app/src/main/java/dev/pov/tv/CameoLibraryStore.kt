@@ -62,13 +62,16 @@ internal interface CameoLibraryStorage {
 }
 
 /** One encrypted transaction keeps library, watchlist and playlist references consistent. */
-class CameoLibraryStore internal constructor(private val storage: CameoLibraryStorage) {
-    constructor(store: SecureStore) : this(object : CameoLibraryStorage {
-        override fun read() = store.get("cameo.library.v1", "{}")
-        override fun write(value: String) = store.put("cameo.library.v1", value)
-    })
+class CameoLibraryStore internal constructor(
+    private val storage: CameoLibraryStorage,
+    private val watchlistStorage: CameoLibraryStorage = storage,
+) {
+    constructor(store: SecureStore, profileId: String = CameoProfiles.DEFAULT_ID) : this(
+        encrypted(store, "cameo.library.v1"),
+        encrypted(store, CameoProfiles.scopedKey("cameo.library.v1", profileId)),
+    )
 
-    private fun state(): JSONObject = try { JSONObject(storage.read()) }
+    private fun state(source: CameoLibraryStorage = storage): JSONObject = try { JSONObject(source.read()) }
         catch (_: Exception) { throw IllegalStateException("Your saved library could not be read. It has not been replaced.") }
     private fun entries(array: JSONArray?): List<CameoLibraryEntry> = array?.let {
         (0 until it.length()).map { index -> CameoLibraryEntry.fromJson(it.getJSONObject(index)) }
@@ -78,15 +81,18 @@ class CameoLibraryStore internal constructor(private val storage: CameoLibrarySt
     private fun fileName(value: String): String = value.trim().ifBlank { "Video" }.take(512)
 
     fun local(): List<CameoLibraryEntry> = synchronized(lock) { entries(state().optJSONArray("local")) }
-    fun watchlist(): List<CameoLibraryEntry> = synchronized(lock) { entries(state().optJSONArray("watchlist")) }
+    fun watchlist(): List<CameoLibraryEntry> = synchronized(lock) { entries(state(watchlistStorage).optJSONArray("watchlist")) }
     fun isWatchlisted(item: MediaItemData,namespace:String="") = watchlist().any { entry -> entry.identity?.catalogNamespace.orEmpty()==namespace && entry.media?.let { it.imdbId == item.imdbId && it.type == item.type } == true }
 
     fun addLocal(address: String, name: String): CameoLibraryEntry = synchronized(lock) {
         val target = URI(address)
         require(target.scheme == "content" && !target.authority.isNullOrBlank()) { "Choose a video using Android's file picker." }
         val id = MessageDigest.getInstance("SHA-256").digest(address.toByteArray()).joinToString("") { "%02x".format(it) }
-        val entry = CameoLibraryEntry("local:$id", fileName(name), "local", address)
-        val root = state(); root.put("local", array(entries(root.optJSONArray("local")).filterNot { it.id == entry.id } + entry))
+        val root = state()
+        val local = entries(root.optJSONArray("local"))
+        val entry = local.firstOrNull { it.id == "local:$id" }?.copy(name = fileName(name)) ?:
+            CameoLibraryEntry("local:$id", fileName(name), "local", address)
+        root.put("local", array(local.filterNot { it.id == entry.id } + entry))
         storage.write(root.toString()); entry
     }
 
@@ -96,8 +102,13 @@ class CameoLibraryStore internal constructor(private val storage: CameoLibrarySt
             val id=MessageDigest.getInstance("SHA-256").digest(address.toByteArray()).joinToString(""){"%02x".format(it.toInt() and 255)}
             CameoLibraryEntry("local:$id",fileName(name),"local",address)
         }.distinctBy {it.id}
-        val root=state();val ids=added.map{it.id}.toSet()
-        root.put("local",array(entries(root.optJSONArray("local")).filterNot{it.id in ids}+added));storage.write(root.toString());added
+        val root = state()
+        val previous = entries(root.optJSONArray("local")).associateBy { it.id }
+        val retained = added.map { entry -> previous[entry.id]?.copy(name = entry.name) ?: entry }
+        val ids = retained.map { it.id }.toSet()
+        root.put("local", array(previous.values.filterNot { it.id in ids } + retained))
+        storage.write(root.toString())
+        retained
     }
 
     fun removeLocal(id: String) = synchronized(lock) {
@@ -106,15 +117,30 @@ class CameoLibraryStore internal constructor(private val storage: CameoLibrarySt
         storage.write(root.toString())
     }
 
-    fun setWatchlist(item: MediaItemData, added: Boolean) = synchronized(lock) {
-        val entry = CameoLibraryEntry.catalog(item)
-        val root = state(); val kept = entries(root.optJSONArray("watchlist")).filterNot { it.id == entry.id }
-        root.put("watchlist", array(if (added) kept + entry else kept)); storage.write(root.toString())
+    /** The caller must show the exact movie or episode for the viewer to confirm. */
+    fun matchLocal(id: String, item: MediaItemData, identity: PlaybackIdentity) = synchronized(lock) {
+        require(identity.catalogNamespace.isBlank() && item.imdbId.matches(Regex("tt[0-9]{5,12}")) &&
+            item.imdbId == identity.imdbId && item.type == identity.type &&
+            (identity.type == "movie" && identity.season == 0 && identity.episode == 0 ||
+                identity.type == "series" && identity.season >= 0 && identity.episode > 0 &&
+                item.episodes.any { it.season == identity.season && it.episode == identity.episode })) {
+            "Choose an exact movie or episode for this file."
+        }
+        val root = state()
+        val local = entries(root.optJSONArray("local"))
+        require(local.any { it.id == id }) { "This local file is no longer in the library." }
+        val title = item.copy(episodes = emptyList())
+        root.put("local", array(local.map { if (it.id == id) it.copy(media = title, identity = identity) else it }))
+        storage.write(root.toString())
     }
 
+    fun setWatchlist(item: MediaItemData, added: Boolean) = setWatchlist(CameoLibraryEntry.catalog(item), added)
+
     fun setWatchlist(entry:CameoLibraryEntry,added:Boolean)=synchronized(lock){
-        val root=state();val kept=entries(root.optJSONArray("watchlist")).filterNot{it.id==entry.id}
-        root.put("watchlist",array(if(added)kept+entry else kept));storage.write(root.toString())
+        val root = state(watchlistStorage)
+        val kept = entries(root.optJSONArray("watchlist")).filterNot { it.id == entry.id }
+        root.put("watchlist", array(if (added) kept + entry else kept))
+        watchlistStorage.write(root.toString())
     }
     fun playlists(): List<CameoPlaylist> = synchronized(lock) { playlists(state()) }
     private fun playlists(root: JSONObject): List<CameoPlaylist> {
@@ -146,10 +172,47 @@ class CameoLibraryStore internal constructor(private val storage: CameoLibrarySt
         require(from in it.entries.indices && to in it.entries.indices)
         val values = it.entries.toMutableList(); values.add(to, values.removeAt(from)); it.copy(entries = values)
     }
+    internal fun applyPeerCatalog(watched: List<PlaybackIdentity>, sharedLists: List<CameoSharedCatalog.Playlist>?) = synchronized(lock) {
+        val watch = state(watchlistStorage)
+        val prior = entries(watch.optJSONArray("watchlist"))
+        val existing = prior.mapNotNull { value -> CameoSharedCatalog.catalog(value)?.let {
+            CameoSharedCatalog.key(it) to value
+        } }.toMap()
+        fun materialize(identity: PlaybackIdentity) =
+            existing[CameoSharedCatalog.key(identity)] ?: CameoSharedCatalog.entry(identity)
+        val watchRows = prior.filter { CameoSharedCatalog.catalog(it) == null } + watched.map(::materialize)
+        if (sharedLists == null) {
+            watch.put("watchlist", array(watchRows))
+            watchlistStorage.write(watch.toString())
+            return@synchronized
+        }
+        val beforePlaylists = playlists(state())
+        val preserved = beforePlaylists.filter { CameoSharedCatalog.playlist(it) == null }
+        val blocked = preserved.map(CameoPlaylist::id).toSet()
+        val merged = preserved + sharedLists.filterNot { it.id in blocked }.map { list ->
+            val previous = beforePlaylists.firstOrNull { it.id == list.id }
+            val richer = previous?.entries.orEmpty().mapNotNull { entry -> CameoSharedCatalog.catalog(entry)?.let {
+                CameoSharedCatalog.key(it) to entry
+            } }.toMap()
+            CameoPlaylist(list.id, list.name, list.entries.map { richer[CameoSharedCatalog.key(it)] ?: materialize(it) })
+        }
+        require(merged.size <= 500) { "This profile cannot hold all synced playlists." }
+        watch.put("watchlist", array(watchRows))
+        watchlistStorage.write(watch.toString())
+        savePlaylists(state(), merged)
+    }
+
     private fun change(id: String, update: (CameoPlaylist) -> CameoPlaylist) = synchronized(lock) {
         val root = state(); val values = playlists(root)
         require(values.any { it.id == id }) { "This playlist no longer exists." }
         savePlaylists(root, values.map { if (it.id == id) update(it) else it })
     }
-    companion object { private val lock = Any() }
+    companion object {
+        private val lock = Any()
+
+        private fun encrypted(store: SecureStore, key: String) = object : CameoLibraryStorage {
+            override fun read() = store.get(key, "{}")
+            override fun write(value: String) = store.put(key, value)
+        }
+    }
 }

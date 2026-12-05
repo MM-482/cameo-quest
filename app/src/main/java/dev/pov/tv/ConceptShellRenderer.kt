@@ -147,9 +147,11 @@ class ConceptShellRenderer(private val context: Context, private val theme: Them
             val profile=theme.conceptProfile?:return
             val scale=scroller.resources.displayMetrics.widthPixels/960f
             val params=scroller.layoutParams as? FrameLayout.LayoutParams ?: return
-            params.leftMargin=if(home)0 else (profile.contentLeft*scale).roundToInt()
-            params.rightMargin=if(home)0 else (profile.contentRight*scale).roundToInt()
-            params.topMargin=if(home)0 else (profile.headerHeight*scale).roundToInt()
+            val left = if (theme.isCameoTv) maxOf(CameoTvSafeArea.SIDE, profile.contentLeft) else profile.contentLeft
+            val right = if (theme.isCameoTv) maxOf(CameoTvSafeArea.SIDE, profile.contentRight) else profile.contentRight
+            params.leftMargin = if (home) 0 else (left * scale).roundToInt()
+            params.rightMargin = if (home) 0 else (right * scale).roundToInt()
+            params.topMargin=if(home && !theme.isCameoTv)0 else (profile.headerHeight*scale).roundToInt()
             scroller.layoutParams=params
         }
     }
@@ -159,15 +161,16 @@ class ConceptShellRenderer(private val context: Context, private val theme: Them
 internal class ConceptUi(val context:Context,val theme:ThemeSpec) {
     val scale=context.resources.displayMetrics.widthPixels/960f
     fun px(value:Int)=(value*scale).roundToInt()
-    fun font(weight:Int=400,serif:Boolean=false):Typeface {
+    fun font(requested:Int=400,serif:Boolean=false):Typeface {
+        val weight=if(theme.isCameoTv)CameoTvTextStyle.weight(requested) else requested
         val path=if(serif)"fonts/CormorantGaramond-Variable.ttf" else "fonts/Inter-Variable.ttf"
         return synchronized(fonts) { fonts.getOrPut("$path:$weight") {
-            try { Typeface.Builder(context.assets,path).setWeight(weight).build() }
+            try { Typeface.Builder(context.assets,path).setFontVariationSettings("'wght' $weight").setWeight(weight).build() }
             catch(_:Exception){ Typeface.create(if(serif)"serif" else "sans-serif",if(weight>=600)Typeface.BOLD else Typeface.NORMAL) }
         } }
     }
     fun text(value:String,size:Int,color:Int,bold:Boolean=false)=TextView(context).apply {
-        text=value;setTextSize(TypedValue.COMPLEX_UNIT_PX,px(size).toFloat());setTextColor(color)
+        text=value;setTextSize(TypedValue.COMPLEX_UNIT_PX,px(size).toFloat()*if(theme.isCameoTv)CameoTvTextStyle.sizeFactor else 1f);setTextColor(color)
         typeface=font(if(bold)650 else 400);includeFontPadding=false
         maxLines=2;ellipsize=TextUtils.TruncateAt.END
     }

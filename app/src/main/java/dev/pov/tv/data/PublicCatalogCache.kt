@@ -119,7 +119,7 @@ class PublicCatalogCache internal constructor(private val directory: File,
                 uri.path.orEmpty().split('/').none { it == ".." || it == "." }) { "Unsupported public catalog address." }
             val host = uri.host.orEmpty().lowercase()
             when (host) {
-                "v3-cinemeta.strem.io", "cinemeta-catalogs.strem.io" -> {
+                "v3-cinemeta.strem.io", "cinemeta-catalogs.strem.io", "cinemeta-live.strem.io" -> {
                     require(uri.rawQuery == null && (uri.rawPath.matches(Regex("/catalog/(movie|series)/top/(?:skip=[0-9]+|search=[^/]+)(?:&genre=[^/]+)?\\.json")) ||
                         uri.rawPath.matches(Regex("/meta/(movie|series)/tt[0-9]{5,12}\\.json")))) { "Unsupported public Cinemeta metadata address." }
                     if (uri.rawPath.startsWith("/catalog/")) {
@@ -128,10 +128,26 @@ class PublicCatalogCache internal constructor(private val directory: File,
                     }
                 }
                 "kitsu.app" -> {
-                    require(uri.path.matches(Regex("/api/edge/anime(?:/[1-9][0-9]*(?:/media-relationships)?)?"))) { "Only public anime metadata can be cached." }
-                    val keys = uri.rawQuery.orEmpty().split('&').filter { it.isNotBlank() }.map { URLDecoder.decode(it.substringBefore('='), "UTF-8") }
-                    require(keys.all { it in setOf("page[limit]", "page[offset]", "filter[text]", "filter[subtype]", "filter[categories]", "sort", "include", "fields[anime]") }) {
-                        "This request is not public anime metadata."
+                    // The story links of a page of titles, read together: which season follows which.
+                    val links = uri.path == "/api/edge/media-relationships"
+                    require(links || uri.path.matches(Regex("/api/edge/anime(?:/[1-9][0-9]*(?:/media-relationships|/episodes)?)?"))) {
+                        "Only public anime metadata can be cached."
+                    }
+                    val parameters = uri.rawQuery.orEmpty().split('&').filter { it.isNotBlank() }.map {
+                        URLDecoder.decode(it.substringBefore('='), "UTF-8") to URLDecoder.decode(it.substringAfter('=', ""), "UTF-8")
+                    }
+                    val allowed = if (links) setOf("filter[source_id]", "filter[source_type]", "filter[role]", "include",
+                        "fields[anime]", "fields[mediaRelationships]", "page[limit]", "page[offset]")
+                        else setOf("page[limit]", "page[offset]", "filter[text]", "filter[subtype]", "filter[categories]", "sort", "include", "fields[anime]")
+                    require(parameters.all { it.first in allowed }) { "This request is not public anime metadata." }
+                    if (links) {
+                        // Only the links between numbered anime titles: nothing about a person or an account.
+                        val values = parameters.toMap()
+                        require(parameters.map { it.first }.distinct().size == parameters.size &&
+                            values["filter[source_type]"] == "Anime" &&
+                            values["filter[source_id]"].orEmpty().matches(Regex("[1-9][0-9]{0,14}(?:,[1-9][0-9]{0,14}){0,19}"))) {
+                            "This request is not public anime metadata."
+                        }
                     }
                 }
                 "anime-kitsu.strem.fun" -> require(uri.rawQuery == null && uri.path.matches(Regex("/meta/(movie|series)/kitsu:[1-9][0-9]*\\.json"))) {
@@ -143,7 +159,7 @@ class PublicCatalogCache internal constructor(private val directory: File,
         }
         private fun fetchPublic(url: String): JSONObject {
             val uri = validateAddress(url)
-            return if (uri.host in setOf("v3-cinemeta.strem.io", "cinemeta-catalogs.strem.io")) Net.publicJson(url)
+            return if (uri.host in setOf("v3-cinemeta.strem.io", "cinemeta-catalogs.strem.io", "cinemeta-live.strem.io")) Net.publicJson(url)
             else Net.json(url, headers = if (uri.host == "kitsu.app") mapOf("Accept" to "application/vnd.api+json") else emptyMap())
         }
     }

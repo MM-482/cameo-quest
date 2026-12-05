@@ -131,6 +131,7 @@ class PlayerTrackOptionsTest {
         assertTrue(automatic[1].selected)
         assertFalse(automatic[1].checked)
         assertTrue(automatic[1].label.contains("Selected for playback"))
+        assertEquals("Playing", automatic[1].presentation.status)
         val requested = PlayerTrackOptions.apply(defaults(), automatic.last())
         val pending = PlayerTrackOptions.choices(tracks, requested, C.TRACK_TYPE_AUDIO)
         assertFalse(pending.first().checked)
@@ -138,10 +139,13 @@ class PlayerTrackOptionsTest {
         assertFalse(pending.last().selected)
         assertTrue(pending.last().checked)
         assertTrue(pending.last().label.contains("Requested"))
+        assertEquals("Requested", pending.last().presentation.status)
         val switched = PlayerTrackOptions.choices(Tracks(listOf(group(audio), group(second, selected = setOf(0)))), requested, C.TRACK_TYPE_AUDIO)
         assertTrue(switched.last().selected && switched.last().checked)
         assertTrue(switched.last().label.contains("Selected for playback"))
         assertFalse(switched.last().label.contains("Requested"))
+        assertEquals("Playing", switched.last().presentation.status)
+        assertEquals(pending.last().focusKey, switched.last().focusKey)
     }
 
     @Test fun `all unsupported capability reasons are visible without disappearing from the menu`() {
@@ -156,6 +160,36 @@ class PlayerTrackOptionsTest {
         assertTrue(choices.first().selected)
         assertTrue(choices.first().label.contains("Selected for playback"))
         assertTrue(choices.first().label.contains("exceeds reported capabilities"))
+        assertEquals("Playing", choices.first().presentation.status)
+        assertTrue(choices.first().presentation.detail.contains("Unavailable"))
+    }
+
+    @Test fun `compact audio details omit exact repeated language names and keep commentary identifiable`() {
+        val original = Format.Builder().setLanguage("en").setChannelCount(2)
+            .setSampleMimeType("audio/mp4a-latm").setCodecs("MPEG AAC Audio")
+            .setLabel("English stereo - [English]").build()
+        val commentary = original.buildUpon().setLabels(emptyList()).setLabel("Director commentary").build()
+        val one = PlayerTrackOptions.choices(Tracks(listOf(group(TrackGroup("original", original)))),
+            defaults(), C.TRACK_TYPE_AUDIO).last()
+        assertEquals("AAC · Stereo", one.presentation.detail)
+        assertTrue(one.label.contains("[en]") && one.label.contains("English stereo - [English]"))
+
+        val two = PlayerTrackOptions.choices(Tracks(listOf(group(TrackGroup("original", original)),
+            group(TrackGroup("commentary", commentary)))), defaults(), C.TRACK_TYPE_AUDIO).drop(1)
+        assertEquals(one.presentation.title, two.last().presentation.title)
+        assertTrue(two[0].presentation.detail.startsWith("Track 1"))
+        assertTrue(two[1].presentation.detail.startsWith("Track 2 · Director commentary"))
+    }
+
+    @Test fun `generic native subtitle names and codec descriptions are not repeated`() {
+        val format = Format.Builder().setSampleMimeType("text/x-vlc-subtitle").setLanguage("en")
+            .setLabel("Track 1 - [English]").setCodecs("Text subtitles with various tags").build()
+        val group = group(TrackGroup("embedded-text", format), selected = setOf(0))
+        val choice = PlayerTrackOptions.choices(Tracks(listOf(group)), defaults(), C.TRACK_TYPE_TEXT).last()
+        assertEquals("Text subtitles", choice.presentation.detail)
+        assertEquals("Active", choice.presentation.status)
+        assertTrue(choice.label.contains("Track 1 - [English]"))
+        assertFalse(choice.label.contains(" (Text subtitles"))
     }
 
     @Test fun `every format inside a group and every subtitle language stays visible`() {

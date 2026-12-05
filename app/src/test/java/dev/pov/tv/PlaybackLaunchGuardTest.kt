@@ -110,8 +110,8 @@ class PlaybackLaunchGuardTest {
             // Cookie is deliberately unsupported; validation fails before any credential handoff.
             val headers = if (historyFails) emptyMap() else mapOf("Cookie" to "fixture-secret-never-shown")
             invoke(fixture.activity, "play", arrayOf(String::class.java, String::class.java,
-                PlaybackIdentity::class.java, String::class.java, Map::class.java, Boolean::class.javaPrimitiveType!!),
-                "https://members.easynews.com/offline-fixture.mkv", identity.title, identity, key, headers, false)
+                PlaybackIdentity::class.java, String::class.java, Map::class.java, Boolean::class.javaPrimitiveType!!, String::class.java),
+                "https://members.easynews.com/offline-fixture.mkv", identity.title, identity, key, headers, false, null)
 
             if (startOver) {
                 val dialog = requireNotNull(ShadowAlertDialog.getLatestAlertDialog())

@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.FrameLayout
 import android.widget.ScrollView
 import org.junit.After
 import org.junit.Assert.*
@@ -116,6 +117,49 @@ class TvFocusControllerTest {
         val selectedBounds = Rect()
         assertTrue(body.getChildAt(29).getGlobalVisibleRect(selectedBounds))
         assertTrue("The selected episode must be visible above the mini player", selectedBounds.bottom <= obstruction.top)
+    }
+
+    @Test fun `explicit remote links take priority over geometric neighbours`() {
+        val first = body.getChildAt(0)
+        val linked = body.getChildAt(7)
+        linked.id = View.generateViewId()
+        first.nextFocusDownId = linked.id
+        controller.reset(); assertTrue(controller.first())
+        assertTrue(controller.move(View.FOCUS_DOWN))
+        assertSame(linked, body.findFocus())
+        linked.nextFocusDownId = linked.id
+        assertTrue(controller.move(View.FOCUS_DOWN))
+        assertSame("A self-link is an intentional boundary", linked, body.findFocus())
+    }
+
+    @Test fun `keyed restoration materializes a deep virtual title without requiring Main to find its View first`() {
+        body.removeAllViews()
+        val grid = CameoTvCatalogGrid(activity)
+        repeat(1000) { index -> grid.addEntry("title:$index", 31, createTile = {
+            View(activity).apply { isFocusable = true; isFocusableInTouchMode = true }
+        }) }
+        body.addView(grid, LinearLayout.LayoutParams(-1, -2))
+        layout()
+        assertNull(body.findViewWithTag<View>("title:900"))
+        assertTrue(controller.restore(TvFocusSnapshot("title:900", 0)))
+        assertEquals("title:900", body.findFocus()?.tag)
+        assertTrue(scroll.scrollY > 0)
+        assertTrue("Restoration does not create the whole catalog", grid.childCount < 50)
+    }
+
+    @Test fun `children blocked by a single remote card never become restoration targets`() {
+        body.removeAllViews()
+        val frame = FrameLayout(activity).apply {
+            tag = "outer-card"
+            isFocusable = true; isFocusableInTouchMode = true
+            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            addView(Button(activity).apply { tag = "blocked-child"; isFocusable = true; isFocusableInTouchMode = true })
+        }
+        body.addView(frame, LinearLayout.LayoutParams(-1, 48))
+        layout()
+        assertFalse(controller.restore(TvFocusSnapshot("blocked-child", 0)))
+        assertTrue(controller.restore(TvFocusSnapshot("outer-card", 0)))
+        assertSame(frame, body.findFocus())
     }
 
     private fun rebuild() {

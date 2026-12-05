@@ -1,6 +1,7 @@
 package dev.pov.tv
 
 import android.app.Activity
+import android.graphics.Color
 import android.graphics.Rect
 import android.os.Looper
 import android.view.FocusFinder
@@ -113,6 +114,25 @@ class SourceChoiceNavigationTest {
             assertEquals(0, it.scrollX)
         }
         assertSelected(35)
+    }
+
+    @Test fun `focus chooses readable ink on both dark and light accents and restores muted metadata`() {
+        val print = ThemeSpec.CAMEO_PEARL.palette
+        val afterHours = ThemeSpec.CAMEO_GLASS.palette
+        rebuild(0)
+        val printRow = TvChoiceRow(activity, "print:source", "Film version", "1080p · 2 GB", "READY", print) {}
+        val afterHoursRow = TvChoiceRow(activity, "after-hours:source", "Film version", "720p · 1 GB", "READY", afterHours) {}
+        choices.addChoice(printRow)
+        choices.addChoice(afterHoursRow)
+        layout()
+        fun colors(row: TvChoiceRow) = descendants(row).filterIsInstance<TextView>().map { it.currentTextColor }
+
+        assertTrue(controller.first())
+        assertEquals(List(3) { Color.WHITE }, colors(printRow))
+        assertEquals(listOf(afterHours.muted, afterHours.text, afterHours.muted), colors(afterHoursRow))
+        assertTrue(controller.move(View.FOCUS_DOWN))
+        assertEquals(listOf(print.muted, print.text, print.muted), colors(printRow))
+        assertEquals(List(3) { Color.BLACK }, colors(afterHoursRow))
     }
 
     @Test fun `same torrent and file index retain source key across provider metadata updates`() {

@@ -15,6 +15,13 @@ class PublicMetadataRedirectTest {
         assertNull(target.userInfo)
     }
 
+    @Test fun `Cinemeta's redirect of a newer title's details to its live host is accepted`() {
+        val details = URL("https://v3-cinemeta.strem.io/meta/movie/tt33350512.json")
+        val target = Net.publicMetadataRedirect(details, "https://cinemeta-live.strem.io/meta/movie/tt33350512.json", 5)
+        assertEquals("cinemeta-live.strem.io", target.host)
+        assertEquals("/meta/movie/tt33350512.json", target.path)
+    }
+
     @Test fun `relative metadata redirect remains within the approved host`() {
         val target = Net.publicMetadataRedirect(origin, "/catalog/movie/top/skip=40.json", 5)
         assertEquals("v3-cinemeta.strem.io", target.host)

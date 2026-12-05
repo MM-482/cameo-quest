@@ -97,11 +97,31 @@ class Media3VideoLayoutTest {
         }
     }
 
-    private fun screen(width: Int, height: Int, videoSize: VideoSize): Screen {
+    @Test fun `a handoff with VLC track reporting fits the known picture without a size change`() {
+        val widescreen = VideoSize(960, 540)
+        screen(2400, 1080, widescreen, reportsTracks = true).use { screen ->
+            // PlayerView's setPlayer leaves the ratio unset when the player can
+            // report tracks but does not advertise a supported video group.
+            screen.view.player = screen.player
+            screen.layout()
+            assertEquals(2400 to 1080, screen.surfaceSize())
+            screen.view.player = null
+
+            Media3VideoLayout.prime(screen.view, screen.player.videoSize)
+            screen.layout()
+            screen.view.player = screen.player
+            screen.layout()
+
+            assertEquals(1920 to 1080, screen.surfaceSize())
+            assertEquals(1920 to 1080, screen.player.boundSizes.last())
+        }
+    }
+
+    private fun screen(width: Int, height: Int, videoSize: VideoSize, reportsTracks: Boolean = false): Screen {
         val context = ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.AppTheme)
         val view = PlayerView(context).apply { useController = false }
         val root = FrameLayout(context).apply { addView(view, FrameLayout.LayoutParams(-1, -1)) }
-        return Screen(root, view, RecordingPlayer(videoSize), width, height).apply { layout() }
+        return Screen(root, view, RecordingPlayer(videoSize, reportsTracks), width, height).apply { layout() }
     }
 
     private class Screen(val root: FrameLayout, val view: PlayerView, val player: RecordingPlayer,
@@ -119,10 +139,12 @@ class Media3VideoLayoutTest {
         override fun close() { view.player = null; player.release(); shadowOf(Looper.getMainLooper()).idle() }
     }
 
-    private class RecordingPlayer(private val size: VideoSize) : SimpleBasePlayer(Looper.getMainLooper()) {
+    private class RecordingPlayer(private val size: VideoSize, private val reportsTracks: Boolean) :
+        SimpleBasePlayer(Looper.getMainLooper()) {
         val boundSizes = mutableListOf<Pair<Int, Int>>()
         override fun getState(): State = State.Builder()
-            .setAvailableCommands(Player.Commands.Builder().add(Player.COMMAND_SET_VIDEO_SURFACE).add(Player.COMMAND_RELEASE).build())
+            .setAvailableCommands(Player.Commands.Builder().add(Player.COMMAND_SET_VIDEO_SURFACE)
+                .add(Player.COMMAND_RELEASE).addIf(Player.COMMAND_GET_TRACKS, reportsTracks).build())
             .setVideoSize(size).build()
         override fun handleSetVideoOutput(videoOutput: Any): ListenableFuture<*> {
             val surface = videoOutput as SurfaceView

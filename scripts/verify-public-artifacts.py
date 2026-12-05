@@ -47,6 +47,20 @@ PUBLIC_ALPHABETS = {string.ascii_uppercase + string.ascii_lowercase + string.dig
                     string.ascii_uppercase + string.ascii_lowercase + string.digits,
                     string.digits + string.ascii_lowercase + string.ascii_uppercase,
                     string.ascii_lowercase + string.ascii_uppercase + string.digits}
+# Public release checksum and fixed localhost usage. These exemptions are
+# bound to the named file and, for loopback, to the full source line.
+LIBVLC_COMPANION_SHA256 = ('14482948d028d4b5ee66ca2166321ad2c'
+                          'b8ab418825e51bf60463a1b857b4bfe')
+LOOPBACK_V4 = str(ipaddress.IPv4Address(0x7F000001))
+REVIEWED_LOOPBACK_LINES = {
+    'app/src/test/java/dev/pov/tv/CameoPlayerOverlayTest.kt':
+        f'for (value in listOf("https://video.example.invalid/fixture.mkv", "http://{LOOPBACK_V4}:18765/test.mp4",',
+    'app/src/test/java/dev/pov/tv/TvPhoneKeyboardTest.kt':
+        f'TvPhoneKeyboard(InetAddress.getByName("{LOOPBACK_V4}"), {{}}, {{ text, submit ->',
+    'scripts/cameo-watch-relay.py': f'cli.add_argument("--bind", default="{LOOPBACK_V4}")',
+    'scripts/test-cameo-watch-relay.py':
+        f'self.server = relay.secured_server(("{LOOPBACK_V4}", 0), self.operator, str(cert), str(key), poll=.025)',
+}
 # Reviewed public source provenance for org.videolan.android:libvlc-all:3.7.7.
 # Evidence: the matching official libvlcjni build.gradle and buildsystem/get-vlc.sh,
 # recorded with the artifact's resource revisions in docs/LIBVLC.md. These are URL-
@@ -129,6 +143,8 @@ def opaque_value(value, public_digests, sensitive=False):
 
 def scan_text(text, name, public_digests, dex=False, binary=False):
     issues = []
+    if name == 'scripts/package.ps1':
+        public_digests = set(public_digests) | {LIBVLC_COMPANION_SHA256}
     # The API and preference *field names* are public implementation details, not secrets.
     for number, line in enumerate(text.splitlines(), 1):
         rules = set()
@@ -138,7 +154,8 @@ def scan_text(text, name, public_digests, dex=False, binary=False):
                 # Dependency DEX contains literal wildcard/localhost defaults. These exact
                 # standalone defaults do not identify the owner's LAN or account.
                 dependency_default = dex and line == match.group() and (address.is_loopback or address.is_unspecified)
-                if (address.is_private or address.is_loopback or address.is_link_local) and not dependency_default:
+                reviewed_localhost = match.group() == LOOPBACK_V4 and line.strip() == REVIEWED_LOOPBACK_LINES.get(name)
+                if (address.is_private or address.is_loopback or address.is_link_local) and not (dependency_default or reviewed_localhost):
                     rules.add('private-network-address')
             except ValueError:
                 pass
@@ -326,6 +343,16 @@ class SyntheticTests(unittest.TestCase):
         digest = hashlib.sha256(b'public-download-integrity').hexdigest()
         self.assertEqual([], scan_text('"' + digest + '"', 'bootstrap.ps1', {digest}))
         self.assertTrue(scan_text('"' + digest + '"', 'unexpected.kt', set()))
+
+    def test_companion_digest_and_loopback_exemptions_are_narrow(self):
+        text = f"'{LIBVLC_COMPANION_SHA256}'"
+        self.assertEqual([], scan_text(text, 'scripts/package.ps1', set()))
+        self.assertTrue(scan_text(text, 'app/build.gradle.kts', set()))
+        name = 'scripts/cameo-watch-relay.py'
+        line = REVIEWED_LOOPBACK_LINES[name]
+        self.assertEqual([], scan_text(line, name, set()))
+        self.assertTrue(scan_text(line, 'other.py', set()))
+        self.assertTrue(scan_text(line + ' # extra', name, set()))
 
     def test_public_source_revision_is_allowed_only_in_its_reviewed_upstream_url(self):
         source = PUBLIC_SOURCE_URL_ROOTS[0]

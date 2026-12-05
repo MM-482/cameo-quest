@@ -59,13 +59,24 @@ class PublicCatalogCacheTest {
         val rejected = listOf("https://api.trakt.tv/users/settings", "https://kitsu.app/api/edge/users?filter[self]=true", "https://kitsu.app/api/edge/library-entries?filter[userId]=42",
             "https://v3-cinemeta.strem.io/stream/movie/tt1234567.json", "https://v3-cinemeta.strem.io/meta/movie/tt1234567.json?apikey=fixture",
             "https://kitsu.app/api/edge/anime?access_token=fixture", "https://v3-cinemeta.strem.io/catalog/movie/top/search=film&apikey=fixture.json",
-            "http://v3-cinemeta.strem.io/meta/movie/tt1234567.json", "https://user:fixture@v3-cinemeta.strem.io/meta/movie/tt1234567.json")
+            "http://v3-cinemeta.strem.io/meta/movie/tt1234567.json", "https://user:fixture@v3-cinemeta.strem.io/meta/movie/tt1234567.json",
+            // The story links of anime titles only: not of a user, not with a name for an id, not with anything else asked.
+            "https://kitsu.app/api/edge/media-relationships?filter%5Bsource_id%5D=1&filter%5Bsource_type%5D=User",
+            "https://kitsu.app/api/edge/media-relationships?filter%5Bsource_id%5D=me&filter%5Bsource_type%5D=Anime",
+            "https://kitsu.app/api/edge/media-relationships?filter%5Bsource_id%5D=1&filter%5Bsource_type%5D=Anime&filter%5BuserId%5D=42",
+            "https://cinemeta-live.strem.io/stream/movie/tt1234567.json")
         rejected.forEach { address -> try { cache.read(address); fail("Expected private/unsupported URL rejection") } catch (_: IllegalArgumentException) { } catch (_: IllegalStateException) { } }
         assertEquals(0, requests)
         cache.read("https://v3-cinemeta.strem.io/catalog/movie/top/search=space%20film.json")
         cache.read("https://kitsu.app/api/edge/anime?page%5Blimit%5D=20&filter%5Btext%5D=anime")
         cache.read("https://anime-kitsu.strem.fun/meta/series/kitsu:123.json")
-        assertEquals(3, requests)
+        // How the phone groups a page of anime into shows: the links of twenty titles at once.
+        cache.read("https://kitsu.app/api/edge/media-relationships?filter%5Bsource_id%5D=11469%2C12268&filter%5Bsource_type%5D=Anime" +
+            "&filter%5Brole%5D=prequel%2Cfull_story%2Cparent_story&include=destination%2Csource&fields%5Banime%5D=canonicalTitle%2Csubtype" +
+            "&fields%5BmediaRelationships%5D=role%2Csource%2Cdestination&page%5Blimit%5D=20")
+        // A title's whole billing.
+        cache.read("https://cinemeta-live.strem.io/meta/movie/tt1234567.json")
+        assertEquals(5, requests)
     }
 
     @Test fun `unexpected credential or stream response data is never persisted`() {

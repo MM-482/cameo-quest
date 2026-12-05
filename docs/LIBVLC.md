@@ -1,8 +1,8 @@
 # Embedded LibVLC: license, source, and rebuilding
 
-Cameo optionally embeds `org.videolan.android:libvlc-all:3.7.7`. This is the VideoLAN playback library, not the separate VLC Android application. Cameo's own interface and controls remain in this application's source. No changes to the upstream AAR, JNI bindings, or native libraries were made for this integration. The Android 0.4.0 application adds a small Java capability-access bridge alongside the unchanged binding for explicit renderer discovery; that bridge is included in the application source. The retained native corresponding-source companion is unchanged from the 0.3.0 integration.
+Cameo embeds the VideoLAN playback library `org.videolan.android:libvlc-all:3.7.7` as an optional playback engine. The application source includes Cameo's interface, playback controls and Java capability-access bridge for renderer discovery. The upstream AAR, JNI bindings and native libraries are unchanged.
 
-The [official Maven POM](https://repo.maven.apache.org/maven2/org/videolan/android/libvlc-all/3.7.7/libvlc-all-3.7.7.pom) identifies VideoLAN and declares LGPL version 2.1. The upstream Java/JNI source headers permit LGPL 2.1 or later. The complete upstream `libvlc/COPYING.LIB` text is packaged in the APK as [`LibVLC-LICENSE.txt`](../app/src/main/assets/LibVLC-LICENSE.txt); attribution is also in [`NOTICE.txt`](../app/src/main/assets/NOTICE.txt). Individual native codecs, support libraries, assets, and the C++ runtime retain their own licenses. The Maven POM's single license entry is not a complete inventory of those components. In particular, the pinned native build script defaults to a GPLv3 contrib configuration; POV's application source is GPL version 3.
+The [official Maven POM](https://repo.maven.apache.org/maven2/org/videolan/android/libvlc-all/3.7.7/libvlc-all-3.7.7.pom) identifies VideoLAN and declares LGPL version 2.1. The upstream Java/JNI source headers permit LGPL 2.1 or later. The complete upstream `libvlc/COPYING.LIB` text is packaged in the APK as [`LibVLC-LICENSE.txt`](../app/src/main/assets/LibVLC-LICENSE.txt); attribution is also in [`NOTICE.txt`](../app/src/main/assets/NOTICE.txt). Individual native codecs, support libraries, assets, and the C++ runtime retain their own licenses. The Maven POM's single license entry is not a complete inventory of those components. In particular, the pinned native build script defaults to a GPLv3 contrib configuration; Cameo's application source is GPL version 3.
 
 ## Artifact and source identity
 
@@ -29,17 +29,15 @@ On 2026-10-26, these two exact official VideoLAN repository snapshots were downl
 
 The JNI snapshot contains the declared 3.7.7 version, the pinned native source recipe, and all 20 patches. The VLC snapshot includes 117 contrib package recipes but **no external contrib source archives** under `contrib/tarballs/`. That initial two-archive inspection was incomplete; the separate companion distribution below now retains the required external sources and validation materials.
 
-For source collection, the pinned contrib makefile's `fetch` target downloads and verifies sources for the selected package set; `fetch-all` covers all package recipes. Its `package` target archives installed contrib files rather than their source tarballs. The companion retains the conservative required source union, patches, checksums, notices and recorded configurations across all four shipped ABIs. This source-input checkpoint is distinct from compiling the native libraries.
+For source collection, the pinned contrib makefile's `fetch` target downloads and verifies sources for the selected package set; `fetch-all` covers all package recipes. Its `package` target archives installed contrib files rather than their source tarballs. The companion retains the conservative required source union, patches, checksums, notices and recorded configurations across all four ABIs in the upstream AAR. This source-input checkpoint is distinct from compiling the native libraries.
 
-### Prepared 0.3.0 companion source distribution
+### Corresponding-source companion
 
-The Cameo Android 0.4.0 bundle retains these exact same companion bytes as `Cameo-LibVLC-3.7.7-corresponding-sources.zip`. This is a filename alias for the verified 0.3.0 companion below; it does not claim a new native build or changed upstream sources. The complete provenance, source inventory and upstream notices inside the archive are preserved.
-
-The separate [LibVLC 3.7.7 corresponding-source companion](https://github.com/MM-482/pov-android-tv/releases/download/v0.3.0-preview/POV-Android-TV-0.3.0-LibVLC-3.7.7-corresponding-sources.zip) is prepared alongside the binary and [POV application-source ZIP](https://github.com/MM-482/pov-android-tv/releases/download/v0.3.0-preview/POV-Android-TV-0.3.0-source.zip). Versioned assets become available when their [0.3.0 release](https://github.com/MM-482/pov-android-tv/releases/tag/v0.3.0-preview) is published; consult [public releases](https://github.com/MM-482/pov-android-tv/releases) for download availability.
+The **Cameo-LibVLC-3.7.7-corresponding-sources.zip** archive for Cameo 0.4.5 Preview uses the same bytes as the [Cameo 0.4.0 Preview companion](https://github.com/MM-482/cameo-android/releases/download/v0.4.0-preview/Cameo-LibVLC-3.7.7-corresponding-sources.zip). The archive's source and validation records describe the original 0.3.0 integration. The TV and phone APKs use different ARM variants of the same library, and the same companion covers both.
 
 | Companion identity | Value |
 | --- | --- |
-| Filename | `POV-Android-TV-0.3.0-LibVLC-3.7.7-corresponding-sources.zip` |
+| Filename | `Cameo-LibVLC-3.7.7-corresponding-sources.zip` |
 | Bytes | 380,536,553 |
 | SHA-256 | `14482948d028d4b5ee66ca2166321ad2cb8ab418825e51bf60463a1b857b4bfe` |
 | ZIP entries | 421 relative entries |
@@ -71,16 +69,16 @@ The script accepts `arm`, `arm64`, `x86`, and `x86_64`. The recorded binaries us
 
 Generated native libraries are under each `vlc/build-android-<target>/ndk/libs/<ABI>/` directory. The companion's `replace_native_in_aar.py` checks the original AAR hash and replacement ELF architectures when inserting interface-compatible native changes. For Java/JNI interface changes, rebuild the included binding module and matching native libraries with upstream's required tools; POV's Android Gradle version is independent of upstream's. These are supplied build/replacement instructions, not a claim that native compilation or a byte-identical AAR rebuild has been completed.
 
-## Replacing/relinking the library in POV
+## Replacing/relinking the library in Cameo
 
-POV includes dynamically loaded `.so` files from the AAR. A user can modify the library sources, rebuild the required ABI libraries/AAR, then replace this application's Maven dependency with their local AAR, for example:
+Cameo includes dynamically loaded `.so` files from the AAR. A user can modify the library sources, rebuild the required ABI libraries/AAR, then replace this application's Maven dependency with their local AAR, for example:
 
 ```kotlin
 // In app/build.gradle.kts, replace the org.videolan.android dependency:
 implementation(files("libs/libvlc-modified.aar"))
 ```
 
-Build POV from its matching application source with `scripts/build.ps1`, which creates a debug-signed sideload APK. The local-file consumer route passed an offline app assembly using the original pinned AAR; a modified native engine was not compiled or exercised on a device. A replacement APK must be signed with a key controlled by its builder. An installed copy signed by another key may need to be removed before installing that replacement; Android's signing requirement is separate from access to the library sources. This preview does not add DRM or an application check intended to block a modified library. See the [POV application source repository](https://github.com/MM-482/pov-android-tv), the corresponding source snapshot supplied with the particular APK, and [`LICENSE`](../LICENSE).
+Build Cameo from its matching application source with `scripts/build.ps1`, which creates a debug-signed sideload APK. The local-file consumer route passed an offline app assembly using the original pinned AAR; a modified native engine was not compiled or exercised on a device. A replacement APK must be signed with a key controlled by its builder. An installed copy signed by another key may need to be removed before installing that replacement; Android's signing requirement is separate from access to the library sources. This preview does not add DRM or an application check intended to block a modified library. See the [Cameo application source repository](https://github.com/MM-482/cameo-android), the corresponding source snapshot supplied with the particular APK, and [`LICENSE`](../LICENSE).
 
 ## Redistribution boundary
 

@@ -16,6 +16,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import dev.pov.tv.data.AnimeTitle
 import dev.pov.tv.data.MediaItemData
 import dev.pov.tv.data.PlaybackIdentity
 import java.security.MessageDigest
@@ -24,6 +25,9 @@ import java.util.Locale
 data class ConceptHomeData(
     val movies: List<MediaItemData>, val shows: List<MediaItemData>,
     val recent: List<PlaybackStore.Recent>, val upNext: List<PlaybackIdentity> = emptyList(),
+    val anime: List<AnimeTitle> = emptyList(),
+    /** Saved titles that tvOS's Up Next row shows after what is in progress and the next episodes. */
+    val watchlist: List<MediaItemData> = emptyList(),
 )
 data class ConceptHomeCallbacks(
     val loadImage: (ImageView,String) -> Unit,
@@ -33,6 +37,12 @@ data class ConceptHomeCallbacks(
     val browse: (String) -> Unit,
     val bindContinue: (View,PlaybackStore.Recent) -> Unit,
     val episode: (PlaybackIdentity) -> Unit,
+    val openArtwork: ((MediaItemData, ImageView) -> Unit)? = null,
+    val openAnimeArtwork: ((AnimeTitle, ImageView) -> Unit)? = null,
+    val bindMediaOptions: ((View, MediaItemData, ImageView) -> Unit)? = null,
+    val bindAnimeOptions: ((View, AnimeTitle, ImageView) -> Unit)? = null,
+    /** Finds the official trailer (its video id) the Home hero may play silently; null keeps the hero still. */
+    val heroTrailer: ((MediaItemData, (String?) -> Unit) -> Unit)? = null,
 )
 
 /** Six native compositions. All titles, art, progress and actions come from real input data. */

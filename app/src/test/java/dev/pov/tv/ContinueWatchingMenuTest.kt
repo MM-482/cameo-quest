@@ -106,6 +106,46 @@ class ContinueWatchingMenuTest {
         } finally { fixture.close() }
     }
 
+    @Test @Config(qualifiers = "w555dp-h876dp-port-mdpi")
+    fun `on the phone Remove takes the poster off its row without drawing the page again`() {
+        val fixture = fixture()
+        try {
+            // Home's Continue Watching as the phone builds it: a heading, then a sideways row of posters.
+            val activity = fixture.activity
+            val body = MainActivity::class.java.getDeclaredField("body").apply { isAccessible = true }.get(activity) as LinearLayout
+            val heading = LinearLayout(activity).apply { tag = "mobile:section:Continue Watching" }
+            val shelf = android.widget.HorizontalScrollView(activity)
+            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            shelf.addView(row)
+            body.addView(heading, LinearLayout.LayoutParams(-1, 40))
+            body.addView(shelf, LinearLayout.LayoutParams(-1, 200))
+            val below = View(activity)
+            body.addView(below, LinearLayout.LayoutParams(-1, 300))
+            val posters = (0 until 3).map { index -> View(activity).also { row.addView(it, LinearLayout.LayoutParams(120, 180).apply { marginEnd = 12 }) } }
+            shadowOf(Looper.getMainLooper()).idle()
+            val method = MainActivity::class.java.getDeclaredMethod("continueChoice", Int::class.javaPrimitiveType, String::class.java,
+                PlaybackIdentity::class.java, Function0::class.java, android.widget.ImageView::class.java,
+                dev.pov.tv.data.MediaItemData::class.java, View::class.java).apply { isAccessible = true }
+            fun remove(poster: View) {
+                method.invoke(activity, 1, key, identity, { fixture.resumes++; Unit }, null, null, poster)
+                shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(700))
+            }
+            remove(posters[1])
+            assertTrue("The title is hidden", fixture.history.isHidden(key, identity))
+            assertEquals("The page was not drawn again", 0, fixture.renders)
+            assertEquals("Only that poster left; the others are the same ones, in place", listOf(posters[0], posters[2]),
+                (0 until row.childCount).map(row::getChildAt))
+            assertEquals(0f, posters[2].translationX, 0f)
+            assertSame(heading, body.getChildAt(1))
+            remove(posters[0])
+            remove(posters[2])
+            assertEquals("With the last poster the row and its heading fold away", listOf<View>(fixture.row, below),
+                (0 until body.childCount).map(body::getChildAt))
+            assertEquals(0, fixture.renders)
+            assertEquals(0, fixture.resumes)
+        } finally { fixture.close() }
+    }
+
     private fun fixture(): Fixture {
         val controller = Robolectric.buildActivity(MainActivity::class.java)
         val activity = controller.get()

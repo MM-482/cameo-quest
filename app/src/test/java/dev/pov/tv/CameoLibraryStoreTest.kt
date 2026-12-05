@@ -60,6 +60,39 @@ class CameoLibraryStoreTest {
         assertFalse(store.isWatchlisted(movie));assertTrue(store.isWatchlisted(series))
     }
 
+    @Test fun `a household watchlist stays separate while files and playlists remain shared`() {
+        val shared = Memory()
+        val guestSavedTitles = Memory()
+        val original = CameoLibraryStore(shared)
+        val guest = CameoLibraryStore(shared, guestSavedTitles)
+        val show = movie.copy(type = "series")
+        val video = original.addLocal("content://documents/video/1", "Shared video")
+        val playlist = guest.createPlaylist("Shared playlist")
+        guest.addToPlaylist(playlist, video)
+        original.setWatchlist(movie, true)
+        assertTrue(guest.watchlist().isEmpty())
+        guest.setWatchlist(show, true)
+        guest.setWatchlist(movie, false)
+        assertTrue(original.isWatchlisted(movie))
+        assertFalse(original.isWatchlisted(show))
+        assertTrue(guest.isWatchlisted(show))
+        assertEquals(listOf(video), guest.local())
+        assertEquals(listOf(video), original.playlists().single().entries)
+    }
+
+    @Test fun `local file accepts one catalog episode and retains the link on reimport`() {
+        val store = CameoLibraryStore(Memory())
+        val address = "content://documents/video/test-episode"
+        val file = store.addLocal(address, "Episode")
+        val show = movie.copy(type = "series", episodes = listOf(EpisodeData(3, 4, "Fourth")))
+        val choice = PlaybackIdentity(show.imdbId, show.type, show.title, 3, 4)
+        reject<IllegalArgumentException> { store.matchLocal(file.id, show, choice.copy(episode = 5)) }
+        assertNull(store.local().single().identity)
+        store.matchLocal(file.id, show, choice)
+        assertEquals(choice, store.addLocalFiles(listOf(address to "Renamed")).single().identity)
+        assertEquals(choice, store.local().single().identity)
+    }
+
     @Test fun `long imported filenames do not block other videos or change document identity`() {
         val store=CameoLibraryStore(Memory());val address="content://documents/video/long-name"
         val imported=store.addLocalFiles(listOf(address to "x".repeat(240),"content://documents/video/second" to "Second.mkv"))

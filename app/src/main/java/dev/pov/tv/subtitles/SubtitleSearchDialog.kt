@@ -1,8 +1,9 @@
 package dev.pov.tv.subtitles
 
 import android.app.Activity
-import android.app.AlertDialog
+import dev.pov.tv.CameoPanels
 import android.app.Dialog
+import dev.pov.tv.CameoDesign
 import dev.pov.tv.PlayerOptionSheet
 import dev.pov.tv.PlayerSheetChoice
 import dev.pov.tv.data.PlaybackIdentity
@@ -11,8 +12,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** TV remote friendly search/download controller. No account request runs on the UI thread. */
-object SubtitleSearchDialog {
-    fun show(activity: Activity, identity: PlaybackIdentity, language: String, onSelected: (DownloadedSubtitle) -> Unit) {
+internal object SubtitleSearchDialog {
+    fun show(activity: Activity, identity: PlaybackIdentity, language: String, glassDesign: CameoDesign? = null,
+        onSelected: (DownloadedSubtitle) -> Unit) {
         if (activity.isFinishing || activity.isDestroyed) return
         val cancelled = AtomicBoolean(false)
         val executor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "pov-subtitles").apply { isDaemon = true } }
@@ -23,12 +25,12 @@ object SubtitleSearchDialog {
         fun active() = !cancelled.get() && !activity.isFinishing && !activity.isDestroyed
         fun progress(message: String) {
             visible?.dismiss()
-            visible = AlertDialog.Builder(activity).setTitle("Subtitles").setMessage(message)
+            visible = CameoPanels.builder(activity).setTitle("Subtitles").setMessage(message)
                 .setNegativeButton("Cancel") { _, _ -> close() }.create().apply { setOnCancelListener { close() }; show() }
         }
         fun error(message: String) {
             visible?.dismiss()
-            visible = AlertDialog.Builder(activity).setTitle("Subtitles").setMessage(message)
+            visible = CameoPanels.builder(activity).setTitle("Subtitles").setMessage(message)
                 .setPositiveButton("Done") { _, _ -> close() }.create().apply { setOnCancelListener { close() }; show() }
         }
         progress("Searching ${language.uppercase()} subtitles for ${identity.title}…")
@@ -56,7 +58,7 @@ object SubtitleSearchDialog {
                                 }, "pov-subtitle-download").apply { isDaemon = true; start() }
                             }
                         ) }
-                        visible = PlayerOptionSheet.create(activity, "Download subtitles", "Select a release matching your video. Provider download quotas apply." + if (issues.isNotBlank()) "\n$issues" else "", rows, 0xFF65D7F1.toInt()).apply {
+                        visible = PlayerOptionSheet.create(activity, "Download subtitles", "Select a release matching your video. Provider download quotas apply." + if (issues.isNotBlank()) "\n$issues" else "", rows, 0xFF65D7F1.toInt(), glassDesign).apply {
                             setOnCancelListener { close() }; show()
                         }
                     }

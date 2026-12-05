@@ -26,8 +26,21 @@ internal data class CaptionAppearance(
         val BACKGROUND_LABELS = listOf("Transparent", "Soft black", "Dark black")
         val MARGINS = listOf(0, 40, 100)
         val MARGIN_LABELS = listOf("Normal", "Raised", "High")
+
+        /** tvOS's subtitle styles. Bottom spacing is the viewer's own and is kept when a style is chosen. */
+        val STYLES = listOf(
+            "Transparent Background" to CaptionAppearance(16, 0xFFFFFF, 128, 0),
+            "Large Text" to CaptionAppearance(12, 0xFFFFFF, 128, 0),
+            "Classic" to CaptionAppearance(16, 0xFFFFFF, 220, 0),
+            "Outline Text" to CaptionAppearance(16, 0xFFFFFF, 0, 0),
+        )
+
+        fun styleName(value: CaptionAppearance): String =
+            STYLES.firstOrNull { it.second == value.copy(bottomMargin = 0) }?.first ?: "Custom"
     }
 }
 
 internal data class PlaybackChapter(val index: Int, val name: String, val startMillis: Long, val durationMillis: Long, val selected: Boolean)
-internal data class NativePlaybackDetails(val decodedFrames: Long, val displayedFrames: Long, val droppedFrames: Long, val inputKbitPerSecond: Long)
+/** [readBytes] is VLC's own count of bytes read from the source: 32 bits wide, so it wraps round. */
+internal data class NativePlaybackDetails(val decodedFrames: Long, val displayedFrames: Long, val droppedFrames: Long, val inputKbitPerSecond: Long,
+    val readBytes: Int? = null)

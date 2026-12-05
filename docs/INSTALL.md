@@ -1,4 +1,8 @@
-# Install and set up POV Standalone
+# Install Cameo on Android
+
+Use the [Cameo 0.4.5 installation guide](INSTALL_0.4.5.md) for the universal APK on Android TV, phones, and foldables. The [release notes](RELEASE_NOTES_0.4.5.md) cover this version's features and downloads.
+
+## Historical POV Standalone installation guide
 
 For the **0.3.0 working update**, use [the new installation and service guide](INSTALL_0.3.0.md) and its [audit record](AUDIT_0.3.0.md). The instructions below describe the published 0.2.2 preview.
 
@@ -6,7 +10,7 @@ POV Standalone is a native **Android TV 8.0 or later** app. Kodi is not required
 
 A separate Sony episode-navigation check passed eight sequential, fully visible rows, selected S1E9, and restored the same selection after Back; normal browsing was restored afterward. These checks cover their specific public-sample and navigation paths. They do not certify every TV, codec, HDMI route, or authenticated service workflow.
 
-Publication of this preview has been approved for [MM-482/pov-android-tv](https://github.com/MM-482/pov-android-tv) and the [v0.2.2-preview release](https://github.com/MM-482/pov-android-tv/releases/tag/v0.2.2-preview). It remains a debug-signed sideload preview with the validation limits described above.
+Publication of this preview has been approved for [MM-482/cameo-android](https://github.com/MM-482/cameo-android) and the [v0.2.2-preview release](https://github.com/MM-482/cameo-android/releases/tag/v0.2.2-preview). It remains a debug-signed sideload preview with the validation limits described above.
 
 ## Before installing
 
@@ -14,7 +18,7 @@ You need an Android TV/Google TV device with a working remote, network access, a
 
 Playback through TorBox requires **your own TorBox account** with the permissions and availability needed for the file. Trakt features are optional and require **your own Trakt account plus a registered Trakt application Client ID** in this preview. No TorBox account, Trakt account, application Client ID, password, API key, or access token is bundled.
 
-Use the APK from the [0.2.2 preview release](https://github.com/MM-482/pov-android-tv/releases/tag/v0.2.2-preview), or build it using [the README instructions](../README.md#build). Use the APK and checksum from the same release. A source ZIP is for developers; it is not the TV installer.
+Use the APK from the [0.2.2 preview release](https://github.com/MM-482/cameo-android/releases/tag/v0.2.2-preview), or build it using [the README instructions](../README.md#build). Use the APK and checksum from the same release. A source ZIP is for developers; it is not the TV installer.
 
 On Windows, compare the APK's SHA-256 with its published checksum:
 

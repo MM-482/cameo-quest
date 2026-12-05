@@ -7,32 +7,51 @@ import android.widget.HorizontalScrollView
 import java.lang.ref.WeakReference
 
 /** The video surface never owns remote focus. The mini card is a reachable action at content edges. */
-internal class MiniPlayerFocusRouter(private val content: ViewGroup, private val mini: ViewGroup) {
+internal class MiniPlayerFocusRouter(
+    private val content: ViewGroup,
+    private val mini: ViewGroup,
+    private val options: View? = null,
+) {
     private var previous: WeakReference<View>? = null
 
     init {
         mini.isFocusable = true
         mini.isFocusableInTouchMode = CameoDevice.isTelevision(mini.context)
-        mini.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        mini.descendantFocusability = if (options == null) ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            else ViewGroup.FOCUS_BEFORE_DESCENDANTS
     }
 
     fun route(direction: Int, focused: View?): Boolean {
         if (!mini.isShown || !mini.isEnabled || focused == null) return false
-        if (focused === mini) {
-            if (direction == View.FOCUS_LEFT || direction == View.FOCUS_UP) {
-                val target = previous?.get()?.takeIf { it.isShown && it.isEnabled && it.isFocusable && inside(it, content) }
-                    ?: content.getFocusables(View.FOCUS_FORWARD).firstOrNull { it !== content && it.isShown && it.isEnabled }
-                return target?.requestFocus() == true
+        val rtl = mini.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val towardOptions = if (rtl) View.FOCUS_LEFT else View.FOCUS_RIGHT
+        val towardContent = if (rtl) View.FOCUS_RIGHT else View.FOCUS_LEFT
+        if (focused === options) {
+            return when (direction) {
+                towardContent -> mini.requestFocus()
+                View.FOCUS_UP -> restoreContentFocus()
+                towardOptions, View.FOCUS_DOWN -> true
+                else -> false
             }
-            return direction == View.FOCUS_RIGHT || direction == View.FOCUS_DOWN
         }
-        if (!inside(focused, content) || direction !in listOf(View.FOCUS_RIGHT, View.FOCUS_DOWN)) return false
-        if (direction == View.FOCUS_RIGHT) {
+        if (focused === mini) {
+            return when (direction) {
+                towardContent, View.FOCUS_UP -> restoreContentFocus()
+                towardOptions -> {
+                    options?.takeIf { it.isShown && it.isEnabled }?.requestFocus()
+                    true
+                }
+                View.FOCUS_DOWN -> true
+                else -> false
+            }
+        }
+        if (!inside(focused, content) || (direction != towardOptions && direction != View.FOCUS_DOWN)) return false
+        if (direction == towardOptions) {
             val row = horizontalScroller(focused)
             if (row != null) {
                 // Global focus search can see offscreen cards belonging to another horizontal row.
-                // The current row owns Right until its final item, including items it must scroll to.
-                if (hasItemToRight(row, focused)) return false
+                // The current row owns focus along the shelf, including items it must scroll to.
+                if (hasMoreItems(row, focused, towardOptions)) return false
                 previous = WeakReference(focused)
                 return mini.requestFocus()
             }
@@ -41,6 +60,12 @@ internal class MiniPlayerFocusRouter(private val content: ViewGroup, private val
         if (next != null && next !== focused && next !== content && inside(next, content) && next.isShown && next.isFocusable) return false
         previous = WeakReference(focused)
         return mini.requestFocus()
+    }
+
+    fun restoreContentFocus(): Boolean {
+        val target = previous?.get()?.takeIf { it.isShown && it.isEnabled && it.isFocusable && inside(it, content) }
+            ?: content.getFocusables(View.FOCUS_FORWARD).firstOrNull { it !== content && it.isShown && it.isEnabled }
+        return target?.requestFocus() == true
     }
 
     private fun horizontalScroller(view: View): HorizontalScrollView? {
@@ -52,7 +77,7 @@ internal class MiniPlayerFocusRouter(private val content: ViewGroup, private val
         return null
     }
 
-    private fun hasItemToRight(row: HorizontalScrollView, focused: View): Boolean {
+    private fun hasMoreItems(row: HorizontalScrollView, focused: View, direction: Int): Boolean {
         val origin = Rect(0, 0, focused.width, focused.height)
         row.offsetDescendantRectToMyCoords(focused, origin)
         return row.getFocusables(View.FOCUS_FORWARD).any { candidate ->
@@ -60,7 +85,8 @@ internal class MiniPlayerFocusRouter(private val content: ViewGroup, private val
                 !candidate.isFocusable || candidate.width <= 0) return@any false
             val bounds = Rect(0, 0, candidate.width, candidate.height)
             row.offsetDescendantRectToMyCoords(candidate, bounds)
-            bounds.centerX() > origin.centerX()
+            if (direction == View.FOCUS_LEFT) bounds.centerX() < origin.centerX()
+            else bounds.centerX() > origin.centerX()
         }
     }
 

@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Television transport: title and quick settings above one full-width rail, with tabs below it. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/pov_controller_root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:clipChildren="false" android:clipToPadding="false">
+    <LinearLayout android:id="@+id/pov_bottom_scrim" android:tag="pov_unified_controls"
+        android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="bottom"
+        android:orientation="vertical" android:paddingStart="40dp" android:paddingEnd="40dp"
+        android:paddingTop="104dp" android:paddingBottom="27dp"
+        android:clipChildren="false" android:clipToPadding="false">
+        <LinearLayout android:id="@+id/cameo_player_tv_heading" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="bottom"
+            android:clipChildren="false" android:clipToPadding="false">
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:layout_marginEnd="24dp" android:orientation="vertical">
+                <TextView android:id="@+id/cameo_player_context" android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" android:layout_marginBottom="3dp" android:visibility="gone"
+                    android:textColor="#E6FFFFFF" android:textSize="12sp" android:includeFontPadding="false"
+                    android:maxLines="1" android:ellipsize="end" />
+                <TextView android:id="@+id/pov_playback_title" android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" android:text="Now playing" android:textColor="#FFFFFF"
+                    android:textSize="28sp" android:includeFontPadding="false" android:maxLines="1" android:ellipsize="end" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/pov_buffering_status" android:layout_width="wrap_content"
+                android:layout_height="36dp" android:orientation="horizontal" android:gravity="center_vertical"
+                android:visibility="gone" android:layout_marginEnd="14dp">
+                <ProgressBar android:id="@+id/pov_loading_spinner" style="?android:attr/progressBarStyleSmall"
+                    android:layout_width="16dp" android:layout_height="16dp" android:indeterminate="true" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="7dp" android:text="Loading…" android:textSize="12sp" android:textColor="#E6FFFFFF" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/cameo_player_quick_settings" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical"
+                android:clipChildren="false" android:clipToPadding="false">
+                <ImageButton android:id="@+id/cameo_player_replay" android:layout_width="36dp" android:layout_height="36dp"
+                    android:contentDescription="What did they say?" android:src="@drawable/cameo_tv_ic_replay" />
+                <ImageButton android:id="@+id/cameo_player_speed" android:layout_width="36dp" android:layout_height="36dp"
+                    android:layout_marginStart="12dp"
+                    android:contentDescription="Playback speed" android:src="@drawable/pov_ic_speed" />
+                <ImageButton android:id="@+id/pov_subtitles" android:layout_width="36dp" android:layout_height="36dp"
+                    android:layout_marginStart="12dp" android:contentDescription="Subtitles"
+                    android:src="@drawable/cameo_tv_ic_subtitles" />
+                <ImageButton android:id="@+id/pov_audio" android:layout_width="36dp" android:layout_height="36dp"
+                    android:layout_marginStart="12dp" android:contentDescription="Audio"
+                    android:src="@drawable/cameo_tv_ic_audio" />
+                <ImageButton android:id="@+id/pov_browse" android:layout_width="36dp" android:layout_height="36dp"
+                    android:layout_marginStart="12dp" android:contentDescription="Browse while playing"
+                    android:src="@drawable/cameo_tv_ic_pip" />
+            </LinearLayout>
+        </LinearLayout>
+        <androidx.media3.ui.DefaultTimeBar android:id="@id/exo_progress"
+            android:layout_width="match_parent" android:layout_height="22dp" android:layout_marginTop="6dp"
+            android:focusable="true" android:contentDescription="Video timeline"
+            app:bar_height="6dp" app:touch_target_height="22dp" app:scrubber_enabled_size="0dp"
+            app:scrubber_disabled_size="0dp" app:scrubber_dragged_size="0dp" app:played_color="#00000000"
+            app:scrubber_color="#00000000" app:buffered_color="#00000000" app:unplayed_color="#00000000"
+            app:ad_marker_color="#00000000" app:played_ad_marker_color="#00000000" />
+        <FrameLayout android:id="@+id/cameo_player_tv_times" android:layout_width="match_parent"
+            android:layout_height="17dp" android:clipChildren="false" android:clipToPadding="false">
+            <TextView android:id="@id/exo_position" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_gravity="start|center_vertical" android:text="00:00" android:textColor="#FFFFFF"
+                android:textSize="12sp" android:includeFontPadding="false" android:maxLines="1" />
+            <TextView android:id="@+id/cameo_player_remaining" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:layout_gravity="end|center_vertical" android:textColor="#FFFFFF"
+                android:textSize="12sp" android:includeFontPadding="false" android:maxLines="1" />
+            <TextView android:id="@id/exo_duration" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:visibility="gone" />
+        </FrameLayout>
+        <LinearLayout android:id="@+id/pov_player_sections" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_marginTop="9dp" android:orientation="horizontal"
+            android:gravity="center_vertical" android:clipChildren="false" android:clipToPadding="false">
+            <Button android:id="@+id/pov_player_info" android:layout_width="wrap_content" android:layout_height="32dp"
+                android:text="Info" />
+            <Button android:id="@+id/cameo_player_insight" android:layout_width="wrap_content" android:layout_height="32dp"
+                android:layout_marginStart="10dp" android:text="InSight" android:visibility="gone" />
+            <Button android:id="@+id/pov_player_episodes" android:layout_width="wrap_content" android:layout_height="32dp"
+                android:layout_marginStart="10dp" android:text="Episodes" android:visibility="gone" />
+            <Button android:id="@+id/pov_player_chapters" android:layout_width="wrap_content" android:layout_height="32dp"
+                android:layout_marginStart="10dp" android:text="Chapters" />
+            <Button android:id="@+id/pov_player_scenes" android:layout_width="wrap_content" android:layout_height="32dp"
+                android:layout_marginStart="10dp" android:text="Scenes" android:visibility="gone" />
+            <Button android:id="@+id/pov_player_options" android:layout_width="wrap_content" android:layout_height="32dp"
+                android:layout_marginStart="10dp" android:text="Options" />
+            <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+            <Button android:id="@+id/pov_skip_chapter" android:layout_width="wrap_content" android:layout_height="32dp"
+                android:visibility="gone" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

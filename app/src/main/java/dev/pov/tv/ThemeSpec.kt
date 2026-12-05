@@ -125,15 +125,16 @@ enum class ThemeSpec(
     ATELIER("atelier", "Atelier", "An ivory canvas, a split feature, and restrained dark focus.", conceptPalette("atelier"), conceptLayout("atelier")),
     HORIZON("horizon", "Horizon", "A slim top navigation, wide artwork, and cyan-violet focus.", conceptPalette("horizon"), conceptLayout("horizon")),
     STUDIO("studio", "Studio", "A large watching tile, an episode column, and illustrated browse actions.", conceptPalette("studio"), conceptLayout("studio")),
-    CAMEO_GLASS("cameo-glass", "Cameo Glass", "A floating glass rail, blue artwork, and two complete browsing rows.", cameoTvPalette("glass"), cameoTvLayout("glass")),
-    CAMEO_CINEMA("cameo-cinema", "Cameo Cinema", "A warm cinematic feature, gold accents, and a slim top navigation.", cameoTvPalette("cinema"), cameoTvLayout("cinema")),
-    CAMEO_SLATE("cameo-slate", "Cameo Slate", "A charcoal rail, framed feature, and vivid green controls.", cameoTvPalette("slate"), cameoTvLayout("slate")),
-    CAMEO_PEARL("cameo-pearl", "Cameo Pearl", "An ivory canvas, refined serif titles, and a split feature.", cameoTvPalette("pearl"), cameoTvLayout("pearl")),
-    CAMEO_AURORA("cameo-aurora", "Cameo Aurora", "A floating capsule, cyan accents, and a luminous framed feature.", cameoTvPalette("aurora"), cameoTvLayout("aurora"));
+    CAMEO_GLASS("cameo-glass", CameoDesign.AFTER_HOURS.title, CameoDesign.AFTER_HOURS.description, CameoDesign.AFTER_HOURS.palette.televisionCanvas(), cameoTvLayout("glass")),
+    CAMEO_CINEMA("cameo-cinema", CameoDesign.MARQUEE.title, CameoDesign.MARQUEE.description, CameoDesign.MARQUEE.palette.televisionCanvas(), cameoTvLayout("cinema")),
+    CAMEO_SLATE("cameo-slate", CameoDesign.STILLWATER.title, CameoDesign.STILLWATER.description, CameoDesign.STILLWATER.palette.televisionCanvas(), cameoTvLayout("slate")),
+    CAMEO_PEARL("cameo-pearl", CameoDesign.PRINT_EDITION.title, CameoDesign.PRINT_EDITION.description, CameoDesign.PRINT_EDITION.palette, cameoTvLayout("pearl")),
+    CAMEO_AURORA("cameo-aurora", CameoDesign.SIGNAL.title, CameoDesign.SIGNAL.description, CameoDesign.SIGNAL.palette.televisionCanvas(), cameoTvLayout("aurora"));
 
     val conceptProfile: ConceptThemeProfile? get() = ConceptThemeProfile.forTheme(this)
     val isConcept: Boolean get() = conceptProfile != null
     val isCameoTv: Boolean get() = id.startsWith("cameo-")
+    internal val cameoDesign: CameoDesign get() = CameoDesign.forPreference(id.removePrefix("cameo-"))
     /** Playback controls always sit on a dark scrim, including the light Atelier appearance. */
     val playbackAccent: Int get() = if (this == ATELIER || this == CAMEO_PEARL) 0xFFF4F6FC.toInt() else palette.accent
     val previewAsset: String get() = conceptProfile?.previewAsset ?: when (this) {
@@ -142,7 +143,7 @@ enum class ThemeSpec(
     }
 
     companion object {
-        val cameoTvThemes: List<ThemeSpec> get() = listOf(CAMEO_GLASS, CAMEO_CINEMA, CAMEO_SLATE, CAMEO_PEARL, CAMEO_AURORA)
+        val cameoTvThemes: List<ThemeSpec> get() = listOf(CAMEO_GLASS, CAMEO_PEARL, CAMEO_AURORA, CAMEO_CINEMA, CAMEO_SLATE)
         val selectableThemes: List<ThemeSpec> get() = cameoTvThemes
         val allSelectableThemes: List<ThemeSpec> get() = cameoTvThemes
         /** Raw legacy decoder for compatibility; active TV readers use conceptFromId. */

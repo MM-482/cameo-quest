@@ -1,6 +1,5 @@
 package dev.pov.tv
 
-import android.app.AlertDialog
 import android.content.Context
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -25,29 +24,50 @@ class CameoServiceScreens(private val host: Host, private val services: DesktopS
         fun subtitle(url: String, language: String, name: String)
         fun existingConnections(body: LinearLayout)
         fun existingServices(body: LinearLayout)
+        fun overview(body: LinearLayout): Overview? = null
         fun notice(message: String)
         fun error(error: Throwable)
+    }
+
+    interface Overview {
+        fun section(title: String, showInLegacy: Boolean = false)
+        fun note(text: String)
+        fun row(title: String, detail: String? = null, connected: Boolean = false, action: () -> Unit)
+    }
+
+    private fun overview(body: LinearLayout): Overview = host.overview(body) ?: object : Overview {
+        override fun section(title: String, showInLegacy: Boolean) {
+            if (showInLegacy) host.text(body, title, 22)
+        }
+        override fun note(text: String) = host.text(body, text)
+        override fun row(title: String, detail: String?, connected: Boolean, action: () -> Unit) =
+            host.button(body, listOfNotNull(title, detail).joinToString(" · "), action)
     }
 
     fun connections() {
         val body = host.page("Connections", "Cloud services, tracking, subtitles, media servers and anime accounts")
         host.existingConnections(body)
-        host.text(body, "Media servers and anime services", 22)
-        host.button(body, "+ Add media server or anime account") { host.navigate(::newConnection) }
+        val rows = overview(body)
+        rows.section("Media servers and anime services", showInLegacy = true)
+        rows.row("+ Add media server or anime account") { host.navigate(::newConnection) }
         services.connections().forEach { connection ->
-            host.button(body, "${connection.label} · ${connection.accountName}") { host.navigate { connection(connection) } }
+            rows.row(connection.label, connection.accountName) { host.navigate { connection(connection) } }
         }
-        host.button(body, "Stremio-compatible add-ons") { host.navigate(::addons) }
+        rows.section("Catalogs")
+        rows.row("Stremio-compatible add-ons") { host.navigate(::addons) }
     }
 
     fun myServices() {
         val body = host.page("My services", "Browse connected cloud libraries, media servers and anime lists")
         host.existingServices(body)
+        val rows = overview(body)
         val connections = services.connections()
-        if (connections.isEmpty()) host.text(body, "Connect a media server or anime service in Connections to browse its library.")
-        connections.forEach { connection -> host.button(body, "${connection.label} · ${connection.accountName}") { host.navigate { browse(connection) } } }
-        host.button(body, "Manage connections") { host.navigate(::connections) }
-        host.button(body, "Browse add-on catalogs") { host.navigate(::addons) }
+        if (connections.isEmpty()) rows.note("Connect a media server or anime service in Connections to browse its library.")
+        else rows.section("Media servers and anime services")
+        connections.forEach { connection -> rows.row(connection.label, connection.accountName) { host.navigate { browse(connection) } } }
+        rows.section("Manage services")
+        rows.row("Manage connections") { host.navigate(::connections) }
+        rows.row("Browse add-on catalogs") { host.navigate(::addons) }
     }
 
     /** Reopens the exact saved owner/title/video identity; custom IDs never go to the IMDb catalog. */
@@ -88,7 +108,19 @@ class CameoServiceScreens(private val host: Host, private val services: DesktopS
 
     private fun newConnection() {
         val body = host.page("Add connection", "Choose the service you want to connect")
-        services.specs.forEach { spec -> host.button(body, spec.label) { host.navigate { connectionForm(spec) } } }
+        val rows = overview(body)
+        var category: String? = null
+        services.specs.forEach { spec ->
+            if (spec.category != category) {
+                category = spec.category
+                rows.section(when (spec.category) {
+                    "anime" -> "Anime tracking"
+                    "cloud" -> "Cloud libraries"
+                    else -> "Media servers"
+                })
+            }
+            rows.row(spec.label) { host.navigate { connectionForm(spec) } }
+        }
     }
 
     private fun connection(summary: DesktopConnectionSummary) {
@@ -202,10 +234,14 @@ class CameoServiceScreens(private val host: Host, private val services: DesktopS
 
     fun addons() {
         val body = host.page("Add-ons", "Stremio-compatible catalogs, metadata, sources and subtitles")
-        host.button(body, "+ Install from manifest URL") { host.navigate(::installAddon) }
+        val rows = overview(body)
+        rows.row("+ Install from manifest URL") { host.navigate(::installAddon) }
         val installed = addonApi.installed()
-        if (installed.isEmpty()) host.text(body, "Install a compatible add-on using its manifest address. Add-ons can supply their declared catalogs, metadata, video sources and subtitles.")
-        installed.forEach { addon -> host.button(body, "${addon.name} · ${if (addon.enabled) "Enabled" else "Disabled"}") { host.navigate { addon(addon.id) } } }
+        if (installed.isEmpty()) rows.note("Install a compatible add-on using its manifest address. Add-ons can supply their declared catalogs, metadata, video sources and subtitles.")
+        else rows.section("Installed add-ons")
+        installed.forEach { addon ->
+            rows.row(addon.name, if (addon.enabled) "Enabled" else "Disabled") { host.navigate { addon(addon.id) } }
+        }
     }
 
     private fun installAddon() {
@@ -389,10 +425,10 @@ class CameoServiceScreens(private val host: Host, private val services: DesktopS
         body.addView(this, LinearLayout.LayoutParams(-1, -2))
     }
     private fun choose(title: String, options: List<String>, selected: (Int) -> Unit) {
-        AlertDialog.Builder(host.context).setTitle(title).setItems(options.toTypedArray()) { _, index -> selected(index) }.setNegativeButton("Cancel", null).show()
+        CameoPanels.builder(host.context).setTitle(title).setItems(options.toTypedArray()) { _, index -> selected(index) }.setNegativeButton("Cancel", null).show()
     }
     private fun confirm(title: String, message: String, action: () -> Unit) {
-        AlertDialog.Builder(host.context).setTitle(title).setMessage(message).setPositiveButton("Confirm") { _, _ -> action() }.setNegativeButton("Cancel", null).show()
+        CameoPanels.builder(host.context).setTitle(title).setMessage(message).setPositiveButton("Confirm") { _, _ -> action() }.setNegativeButton("Cancel", null).show()
     }
     private fun statusLabel(status: String) = when (status) { "onHold" -> "On hold"; "repeating" -> "Rewatching"; else -> status.replaceFirstChar { it.uppercase() } }
     companion object { private val ANIME_SERVICES = setOf("anilist", "myanimelist", "kitsu") }

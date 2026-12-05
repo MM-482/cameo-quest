@@ -1,9 +1,16 @@
 package dev.pov.tv.data
 
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** Synthetic service adapters only: preparing choices must not silently pick an edition. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
 class SourcePreparationTest {
     private val movie = PlaybackIdentity("tt1234567", "movie", "Example Movie")
     private val episode = PlaybackIdentity("tt7654321", "series", "Example Show", 1, 2)
@@ -180,6 +187,50 @@ class SourcePreparationTest {
         val selected = source("Show").copy(sourceAddonId = "source-provider", resourceType = "series", resourceId = "episode:exact")
         try { h.resolver.prepare(selected, identity); fail("Expected episode requirement") } catch (_: IllegalArgumentException) { }
         assertEquals(0, h.cloud.added)
+    }
+
+    @Test fun `movie lookup and preparation reject explicit or anime release episode names`() {
+        val actualMovie = PlaybackIdentity("tt3646944", "movie", "Attack on Titan: Crimson Bow and Arrow")
+        val bad = "[Anime Time] Attack on Titan - 01v2 [1080p][HEVC].mkv"
+        val good = "[Anime Time] Attack on Titan Movie 1 - Crimson Bow and Arrow [1080p].mkv"
+        val otherInstallment = "[Anime Time] Attack on Titan Movie 02 - Jiyuu no Tsubasa.mkv"
+        val cloud = Cloud()
+        val resolver = SourceResolver({ "https://source.example" }, cloud, { address ->
+            assertEquals("https://source.example/stream/movie/tt3646944.json", address)
+            JSONObject().put("streams", JSONArray()
+                .put(JSONObject().put("infoHash", "a".repeat(40)).put("behaviorHints", JSONObject().put("filename", bad)))
+                .put(JSONObject().put("url", "https://source.example/rel/Attack.on.Titan.S01E02.mkv"))
+                .put(JSONObject().put("infoHash", "c".repeat(40)).put("behaviorHints", JSONObject().put("filename", otherInstallment)))
+                .put(JSONObject().put("infoHash", "b".repeat(40)).put("behaviorHints", JSONObject().put("filename", good))))
+        })
+        assertEquals(listOf(good), resolver.sourcesUncached(actualMovie).map { it.title })
+        try {
+            resolver.prepare(source(bad), actualMovie)
+            fail("A recognized episode must fail before creating a transfer")
+        } catch (_: IllegalArgumentException) { }
+        assertEquals(0, cloud.added)
+    }
+
+    @Test fun `a movie transfer with unhelpful source metadata omits TV episodes and keeps film editions`() {
+        val h = Harness()
+        val film = PlaybackIdentity("tt3646944", "movie", "Attack on Titan: Crimson Bow and Arrow")
+        h.cloud.files = listOf(
+            file(101, "[Anime Time] Attack on Titan - 01 [1080p].mkv"),
+            file(102, "Attack.on.Titan.S01E02.mkv"),
+            file(103, "Attack on Titan.Crimson Bow and Arrow - Part 01.mkv"),
+            file(104, "Attack on Titan.Crimson Bow and Arrow.2013.1080p.mkv"),
+            file(105, "[Anime Time] 04 [1080p].mkv"),
+            file(106, "[Anime Time] 05 [1080p].mkv"),
+            file(107, "[Anime Time] Attack on Titan Movie 02 - Jiyuu no Tsubasa.mkv"),
+        )
+        val prepared = h.resolver.prepare(source("Attack on Titan collection"), film) as PreparedSource.Files
+        assertEquals(listOf(103L, 104L), prepared.files.map { it.id })
+        assertNull(prepared.automaticFile)
+        h.cloud.files = h.cloud.files.take(2)
+        assertTrue(failure { h.resolver.prepare(source("Attack on Titan collection"), film) }.message.orEmpty().contains("TV episode files"))
+        h.cloud.files = listOf(file(107, "[Anime Time] Attack on Titan Movie 02 - Jiyuu no Tsubasa.mkv"))
+        assertTrue(failure { h.resolver.prepare(source("Attack on Titan collection"), film) }.message.orEmpty().contains("different movie installment"))
+        assertTrue(h.cloud.streamed.isEmpty())
     }
 
     private fun source(title: String, fileIndex: Int? = null) = SourceItem(title, "synthetic-provider", infoHash = "a".repeat(40), fileIndex = fileIndex)

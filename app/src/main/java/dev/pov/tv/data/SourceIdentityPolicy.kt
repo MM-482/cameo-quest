@@ -21,8 +21,9 @@ internal object SourceIdentityPolicy {
                 "This source belongs to a different catalog title or episode. Choose it again from the original catalog."
             }
         }
-        require(identity.type != "series" || !EpisodeFilename.isExplicitMismatch(source.title, identity.season, identity.episode)) {
-            "This source identifies a different episode. Choose another source."
+        require(!EpisodeFilename.isSourceMismatch(source.title, identity, source.directUrl)) {
+            if (identity.type == "movie") "This source does not match the selected movie. Choose another source."
+            else "This source identifies a different episode. Choose another source."
         }
     }
 

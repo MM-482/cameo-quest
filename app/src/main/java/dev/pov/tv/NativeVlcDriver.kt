@@ -1,9 +1,12 @@
 package dev.pov.tv
 
 import android.content.BroadcastReceiver
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
+import android.content.res.AssetFileDescriptor
 import android.graphics.PixelFormat
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -12,6 +15,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
+import android.view.Surface
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
@@ -19,31 +24,60 @@ import android.widget.FrameLayout
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.VideoSize
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.interfaces.IMedia
 import org.videolan.libvlc.interfaces.IVLCVout
+import java.io.FileNotFoundException
+import java.io.IOException
 import java.util.Locale
 
 /** Native ownership stays with the session, never with either borrowing Activity. */
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
-internal class NativeVlcDriver(context: Context) : VlcPlaybackDriver {
+internal class NativeVlcDriver(
+    context: Context,
+    allowRetainedOutput: Boolean = true,
+    private val preferredAudioLanguage: String? = null,
+) : VlcPlaybackDriver {
+    companion object {
+        /** Passed as the subtitle language when the viewer turned subtitles off in Control Center. */
+        const val NO_SUBTITLES = "none"
+    }
     private val app = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
     // Avoid native verbose logs containing signed playback URLs or provider credentials.
-    private val library = LibVLC(app, arrayListOf("--quiet", "--no-video-title-show", "--network-caching=1500"))
+    // A strong device also reads further ahead (CameoDevicePower). Should VLC refuse that option, it starts with
+    // the ones every device gets.
+    private val library = runCatching { LibVLC(app, CameoDevicePower.vlcOptions(app)) }
+        .getOrElse { LibVLC(app, ArrayList(CameoDevicePower.BASE_VLC)) }
     private val native = MediaPlayer(library)
     private var rendererName: String? = null
     private val rendererDiscovery = NativeVlcRendererDiscovery(app, library) { item, name ->
-        if (closed || native.setRenderer(item) != 0) false else { rendererName = name; true }
+        if (closed || native.setRenderer(item) != 0) false else {
+            rendererName = name
+            if (retainedOutput != null) {
+                val current = video
+                retainedOutputPreview = false
+                releaseRetainedOutput()
+                detach()
+                current?.let(::attach)
+            }
+            true
+        }
     }
     private val audio = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var closed = false
     private var focusHeld = false
     private var video: SurfaceView? = null
     private var subtitleSurface: SurfaceView? = null
+    private var retainedOutput: VlcRetainedOutput? = null
+    private var retainedOutputPreview = allowRetainedOutput && Build.VERSION.SDK_INT >= 33 &&
+        (app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
+        app.getSharedPreferences("cameo_playback_debug", Context.MODE_PRIVATE).getBoolean("retain_vlc_output", false)
+    private var localDocument: AssetFileDescriptor? = null
     private var size = VideoSize.UNKNOWN
     private var loading = false
     private var readyForTracks = false
@@ -72,13 +106,20 @@ internal class NativeVlcDriver(context: Context) : VlcPlaybackDriver {
         }
     }
     private val layout = View.OnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
-        if (!closed && video === view) native.vlcVout.setWindowSize(view.width.coerceAtLeast(1), view.height.coerceAtLeast(1))
+        if (!closed && video === view) {
+            val retained = retainedOutput
+            if (Build.VERSION.SDK_INT >= 33 && retained != null) retained.resize(view as SurfaceView)
+            else native.vlcVout.setWindowSize(view.width.coerceAtLeast(1), view.height.coerceAtLeast(1))
+        }
     }
 
     init {
+        if (BuildConfig.DEBUG) Log.d("CameoVlcOutput", "previewEnabled=$retainedOutputPreview")
         val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(noisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else @Suppress("DEPRECATION") app.registerReceiver(noisyReceiver, filter)
+        // The viewer's Enhance Dialogue / Reduce Loud Sounds choice carries into every video.
+        CameoSoundOptions.read(app).takeIf { it.active }?.let(::setSoundOptions)
         native.setEventListener { event ->
             if (!closed) {
                 val translated = when (event.type) {
@@ -119,7 +160,25 @@ internal class NativeVlcDriver(context: Context) : VlcPlaybackDriver {
     override val actuallyPlaying: Boolean get() = !closed && native.isPlaying
     override val surfacesAttached: Boolean get() = !closed && native.vlcVout.areViewsAttached()
     override val surfacesReady: Boolean get() = outputBinding.surfacesReady
+    override val retainsVideoOutput: Boolean get() = retainedOutput != null
+    override fun retainedVideoSurface(view: SurfaceView): Surface? =
+        if (Build.VERSION.SDK_INT >= 33 && video === view && !closed) retainedOutput?.surfaceFor(view) else null
+    override val videoFrameRate: Float?
+        get() = if (!readyForTracks || closed) null else native.currentVideoTrack?.let { format ->
+            if (format.frameRateNum > 0 && format.frameRateDen > 0) format.frameRateNum.toFloat() / format.frameRateDen
+            else null
+        }
     override val nativeVideoTrack: Int get() = if (closed) -1 else native.videoTrack
+    override val nativeVideoCodec: String? get() {
+        if (closed || !readyForTracks) return null
+        val media = native.media ?: return null
+        return try {
+            val selected = native.videoTrack
+            (0 until media.trackCount).asSequence().mapNotNull { media.getTrack(it) }
+                .filter { it.type == IMedia.Track.Type.Video }
+                .firstOrNull { selected < 0 || it.id == selected }?.originalCodec?.trim()?.lowercase(Locale.ROOT)
+        } catch (_: RuntimeException) { null } finally { media.release() }
+    }
     override val nativeVoutCount: Int get() = voutCount
     override val rendererSupported: Boolean get() = !closed && rendererDiscovery.supported
     override val remoteOutputName: String? get() = rendererName
@@ -139,18 +198,74 @@ internal class NativeVlcDriver(context: Context) : VlcPlaybackDriver {
 
     override fun open(item: MediaItem, subtitleLanguage: String) {
         native.stop(); readyForTracks = false; desiredTracks.clear(); defaultTracks.clear(); size = VideoSize.UNKNOWN
+        releaseLocalDocument()
         desiredSubtitleDelayMicros = 0L
         pendingSubtitleDelay = false
-        val media = Media(library, requireNotNull(item.localConfiguration).uri)
-        try {
-            media.setHWDecoderEnabled(true, false)
-            PlaybackPreferences(app).captionAppearance.vlcOptions().forEach(media::addOption)
-            if (subtitleLanguage.isNotBlank()) media.addOption(":sub-language=${languageAlternatives(subtitleLanguage)}")
-            item.localConfiguration?.subtitleConfigurations?.forEach {
-                media.addSlave(IMedia.Slave(IMedia.Slave.Type.Subtitle, 4, it.uri.toString()))
+        val configuration = requireNotNull(item.localConfiguration)
+        if (configuration.drmConfiguration != null && retainedOutputPreview) {
+            retainedOutputPreview = false
+            val current = video
+            releaseRetainedOutput()
+            current?.let {
+                detach()
+                attach(it)
             }
-            native.media = media
-        } finally { media.release() }
+        }
+        val uri = configuration.uri
+        val document = if (uri.scheme == ContentResolver.SCHEME_CONTENT) openLocalDocument(uri) else null
+        try {
+            val media = if (document == null) Media(library, uri) else createLocalMedia(document)
+            try {
+                media.setHWDecoderEnabled(true, false)
+                PlaybackPreferences(app).captionAppearance.vlcOptions().forEach(media::addOption)
+                preferredAudioLanguage?.let { media.addOption(":audio-language=${languageAlternatives(it)}") }
+                if (subtitleLanguage == NO_SUBTITLES) {
+                    // Control Center's Subtitles Off: no automatic track, and none from a file's default flag.
+                    media.addOption(":sub-language=none")
+                    desiredTracks[C.TRACK_TYPE_TEXT] = -1
+                } else if (subtitleLanguage.isNotBlank()) media.addOption(":sub-language=${languageAlternatives(subtitleLanguage)}")
+                configuration.subtitleConfigurations.forEach {
+                    media.addSlave(IMedia.Slave(IMedia.Slave.Type.Subtitle, 4, it.uri.toString()))
+                }
+                native.media = media
+                // VLC may open the file after Play, and can reopen it after a seek or route change.
+                localDocument = document
+            } finally {
+                media.release()
+            }
+        } finally {
+            if (document !== localDocument) closeLocalDocument(document)
+        }
+    }
+
+    private fun openLocalDocument(uri: Uri): AssetFileDescriptor = try {
+        app.contentResolver.openAssetFileDescriptor(uri, "r")
+            ?: throw VlcDocumentOpenException(PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+    } catch (_: FileNotFoundException) {
+        throw VlcDocumentOpenException(PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND)
+    } catch (_: SecurityException) {
+        throw VlcDocumentOpenException(PlaybackException.ERROR_CODE_IO_NO_PERMISSION)
+    }
+
+    private fun createLocalMedia(document: AssetFileDescriptor): Media = try {
+        Media(library, document)
+    } catch (_: IllegalArgumentException) {
+        throw VlcDocumentOpenException(PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+    }
+
+    private fun releaseLocalDocument() {
+        val document = localDocument ?: return
+        localDocument = null
+        native.media = null
+        closeLocalDocument(document)
+    }
+
+    private fun closeLocalDocument(document: AssetFileDescriptor?) {
+        try {
+            document?.close()
+        } catch (_: IOException) {
+            // A provider can already have closed its side of the descriptor.
+        }
     }
 
     override fun play() {
@@ -158,11 +273,32 @@ internal class NativeVlcDriver(context: Context) : VlcPlaybackDriver {
         if (focusHeld) native.play() else listener?.invoke(VlcEvent.FOCUS_LOSS)
     }
     override fun pause() { native.pause() }
-    override fun stop() { native.stop(); abandonFocus() }
+    override fun stop() {
+        native.stop()
+        releaseLocalDocument()
+        abandonFocus()
+    }
     override fun seekTo(position: Long) { native.setTime(position.coerceAtLeast(0), false) }
     override fun setVolume(volume: Float) {
         normalVolume = (volume.coerceIn(0f, 1f) * 100).toInt()
         native.setVolume(normalVolume)
+    }
+
+    /** Enhance Dialogue and Reduce Loud Sounds: VLC's equalizer, which also reaches audio already playing. */
+    override fun setSoundOptions(options: CameoSoundOptions): Boolean {
+        if (closed) return false
+        val curve = options.equalizer()
+        return runCatching {
+            if (curve == null) native.setEqualizer(null)
+            else {
+                val equalizer = MediaPlayer.Equalizer.create()
+                equalizer.setPreAmp(curve.first)
+                val bands = minOf(MediaPlayer.Equalizer.getBandCount(), curve.second.size)
+                for (band in 0 until bands) equalizer.setAmp(band, curve.second[band])
+                native.setEqualizer(equalizer)
+            }
+            true
+        }.getOrDefault(false)
     }
 
     override fun setPlaybackSpeed(speed: Float): Boolean {
@@ -206,7 +342,7 @@ internal class NativeVlcDriver(context: Context) : VlcPlaybackDriver {
         val media = native.media ?: return null
         return try {
             media.stats?.let { stats -> NativePlaybackDetails(stats.decodedVideo.toLong(), stats.displayedPictures.toLong(),
-                stats.lostPictures.toLong(), (stats.inputBitrate.coerceAtLeast(0f) * 8000).toLong()) }
+                stats.lostPictures.toLong(), (stats.inputBitrate.coerceAtLeast(0f) * 8000).toLong(), stats.readBytes) }
         } finally { media.release() }
     }
 
@@ -272,8 +408,10 @@ internal class NativeVlcDriver(context: Context) : VlcPlaybackDriver {
 
     override fun attach(view: SurfaceView) {
         if (video === view) return
-        detach()
+        if (retainedOutput == null) detach()
+        else video?.removeOnLayoutChangeListener(layout)
         video = view
+        if (attachRetainedOutput(view)) return
         val parent = view.parent as? ViewGroup
         val subtitles = SurfaceView(view.context).apply {
             tag = "pov_vlc_subtitle_surface"; isFocusable = false
@@ -287,10 +425,28 @@ internal class NativeVlcDriver(context: Context) : VlcPlaybackDriver {
         val ready = outputBinding.begin()
         val callback = object : IVLCVout.Callback {
             override fun onSurfacesCreated(output: IVLCVout) {
-                if (!closed && video === view && output === native.vlcVout) ready.created()
+                if (closed || video !== view || outputCallback !== this || output !== native.vlcVout) return
+                ready.created()
+                val currentBinding = this
+                // attachViews can dispatch synchronously from a holder that
+                // already exists. Start after that call has returned.
+                handler.post {
+                    if (!closed && outputCallback === currentBinding && outputBinding.surfacesReady) {
+                        listener?.invoke(VlcEvent.OUTPUT_READY)
+                    }
+                }
             }
             override fun onSurfacesDestroyed(output: IVLCVout) {
-                if (video === view && output === native.vlcVout) ready.destroyed()
+                if (closed || video !== view || outputCallback !== this || output !== native.vlcVout) return
+                ready.destroyed()
+                val lostBinding = this
+                // LibVLC may detach both outputs when only the subtitle holder was
+                // destroyed. Its callback list is still being dispatched here.
+                handler.post {
+                    if (!closed && video === view && outputCallback === lostBinding && !output.areViewsAttached()) {
+                        listener?.invoke(VlcEvent.OUTPUT_LOST)
+                    }
+                }
             }
         }
         outputCallback = callback
@@ -310,13 +466,70 @@ internal class NativeVlcDriver(context: Context) : VlcPlaybackDriver {
     }
 
     override fun detach() {
+        video?.removeOnLayoutChangeListener(layout)
+        if (Build.VERSION.SDK_INT >= 33 && retainedOutput != null) {
+            retainedOutput?.hide()
+            video = null
+            return
+        }
         outputBinding.clear()
         outputCallback?.let { if (!closed) native.vlcVout.removeCallback(it) }
         outputCallback = null
-        video?.removeOnLayoutChangeListener(layout)
         if (!closed && native.vlcVout.areViewsAttached()) native.vlcVout.detachViews()
-        subtitleSurface?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        // This can run from the video holder's surfaceDestroyed callback, while the parent is still
+        // walking its children. The subtitle surface sits right after the video surface in that parent.
+        subtitleSurface?.let(CameoViewRemoval::remove)
         subtitleSurface = null; video = null
+    }
+
+    private fun attachRetainedOutput(view: SurfaceView): Boolean {
+        if (Build.VERSION.SDK_INT < 33 || !retainedOutputPreview) return false
+        if (rendererName != null || !VlcRetainedOutput.canDisplayIn(view)) {
+            Log.d("CameoVlcOutput", "retained layers unavailable for this window")
+            releaseRetainedOutput()
+            return false
+        }
+        val vout = native.vlcVout
+        try {
+            val output = retainedOutput ?: VlcRetainedOutput().also { retainedOutput = it }
+            Log.d("CameoVlcOutput", "show width=${view.width} height=${view.height} nativeBound=${vout.areViewsAttached()} videoTrack=${native.videoTrack}")
+            output.showOn(view) {
+                if (!closed && video === view && renderedFrames > 0) listener?.invoke(VlcEvent.FIRST_FRAME)
+            }
+            if (!vout.areViewsAttached()) {
+                val ready = outputBinding.begin()
+                output.connect(vout) { _, width, height, visibleWidth, visibleHeight, sarNum, sarDen ->
+                    if (!closed && retainedOutput === output && width > 0 && height > 0) {
+                        size = VideoSize(visibleWidth.takeIf { it > 0 } ?: width,
+                            visibleHeight.takeIf { it > 0 } ?: height, 0,
+                            if (sarDen > 0) sarNum.toFloat() / sarDen else 1f)
+                        listener?.invoke(VlcEvent.CHANGED)
+                    }
+                }
+                ready.created()
+            }
+            view.addOnLayoutChangeListener(layout)
+            handler.post {
+                if (!closed && video === view && retainedOutput === output && outputBinding.surfacesReady) {
+                    listener?.invoke(VlcEvent.OUTPUT_READY)
+                }
+            }
+            return true
+        } catch (error: RuntimeException) {
+            val source = error.stackTrace.firstOrNull()
+            Log.d("CameoVlcOutput", "fallback type=${error.javaClass.simpleName} site=${source?.className}.${source?.methodName}")
+            retainedOutputPreview = false
+            releaseRetainedOutput()
+            return false
+        }
+    }
+
+    private fun releaseRetainedOutput() {
+        val output = retainedOutput ?: return
+        retainedOutput = null
+        outputBinding.clear()
+        if (native.vlcVout.areViewsAttached()) native.vlcVout.detachViews()
+        if (Build.VERSION.SDK_INT >= 33) output.release()
     }
 
     override fun addSubtitle(uri: Uri): Boolean {
@@ -332,9 +545,13 @@ internal class NativeVlcDriver(context: Context) : VlcPlaybackDriver {
         if (rendererName != null) native.setRenderer(null)
         rendererName = null
         detach(); closed = true; listener = null
-        native.setEventListener(null); native.stop(); native.release(); library.release()
+        native.setEventListener(null); native.stop()
+        releaseRetainedOutput()
+        releaseLocalDocument()
+        native.release(); library.release()
         app.unregisterReceiver(noisyReceiver); abandonFocus()
     }
+
 
     private fun abandonFocus() { audio.abandonAudioFocusRequest(focusRequest); focusHeld = false }
 

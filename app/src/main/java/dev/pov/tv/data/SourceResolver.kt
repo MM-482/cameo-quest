@@ -44,7 +44,7 @@ class SourceResolver internal constructor(
             val filename = stream.optJSONObject("behaviorHints")?.optString("filename").orEmpty()
             val title = filename.ifBlank { description.lineSequence().firstOrNull().orEmpty() }
                 .ifBlank { stream.optString("name").ifBlank { "Video source" } }.take(500)
-            if (identity.type == "series" && EpisodeFilename.isExplicitMismatch(title, identity.season, identity.episode)) {
+            if (EpisodeFilename.isSourceMismatch(title, identity, direct)) {
                 return@mapNotNull null
             }
             val fileIndex = if (stream.has("fileIdx") && !stream.isNull("fileIdx")) {
@@ -184,6 +184,153 @@ internal object EpisodeFilename {
     private val crossEpisode = Regex("(?i)(?:^|[^a-z0-9])(\\d{1,2})x(\\d{1,3})(?:[ ._-]*-[ ._-]*(\\d{1,3}))?(?=$|[^0-9])")
     private val tailEpisode = Regex("(?i)(?:[ ._-]*(?:-|to)[ ._-]*e?(\\d{1,3}))|(?:[ ._-]*e(\\d{1,3}))")
 
+
+    private val movieCrossEpisode = Regex("""(?i)(?:^|[^a-z0-9])\d{1,2}x\d{2,3}(?=$|[^a-z0-9])""")
+    private val episodeLabel = Regex("""(?i)(?:^|[^a-z0-9])(?:episode|ep)[ ._-]*\d{1,3}(?:v\d{1,2})?(?=$|[^a-z0-9])""")
+    private val seasonLabel = Regex("""(?i)(?:^|[^a-z0-9])season[ ._-]+\d{1,2}(?=$|[^a-z0-9])""")
+    private val episodeWord = Regex("""(?i)\bepisode\b""")
+    private val releaseGroup = Regex("""^(?:\s*\[[^\[\]]+]\s*)+""")
+    private val releaseTail = Regex(
+        """(?i)(?:\s*\[[^\[\]]*]|\s*\([^()]*(?:\d{3,4}p|bluray|web-dl)[^()]*\)|[ ._-]+(?:\d{3,4}p|[xh]26[45]|hevc|av1|4k|uhd|bluray|bdrip|webrip|web-dl|remux|aac|flac|dual[ ._-]audio))+$""",
+    )
+    private val detachedNumber = Regex("""(?i)^(.+?)\s+[-–—]\s*(\d{1,3})(?:v\d{1,2})?(?:\s*[-–—]\s*(\d{1,3})(?:v\d{1,2})?)?$""")
+    private val siblingNumber = Regex("""(?i)^(?:(.+?)[ ._-]+)?(\d{1,3})(?:v\d{1,2})?$""")
+    private val moviePart = Regex("""(?i)(?:^|[ ._-])(?:part|pt|disc|disk|cd|volume|vol)$""")
+
+
+    private data class MovieOrdinal(val franchise: String, val number: Int, val explicitLabel: Boolean)
+
+    private val filmNumber = Regex("""\b(?:movie|film|part) *(0*[1-9]\d?|viii|vii|vi|iv|iii|ii|ix|i|v|x)\b""")
+    private val terminalNumber = Regex(""" (0*[1-9]\d?|viii|vii|vi|iv|iii|ii|ix|i|v|x)$""")
+    private val romanNumbers = listOf("i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x")
+    private val accentMarks = Regex("""\p{M}+""")
+
+    // Two verified compilation installments, keyed by their independent movie IMDb IDs.
+    // aot-portal.com/en/animation/ and jfdb.jp/en/title/5691 document both film labels.
+    private val titanMovieNumbers = mapOf("tt3646944" to 1, "tt3646946" to 2)
+    private val titanTitles = mapOf(
+        1 to listOf("crimson bow and arrow", "guren no yumiya", "紅蓮の弓矢"),
+        2 to listOf("wings of freedom", "jiyu no tsubasa", "jiyuu no tsubasa", "自由の翼"),
+    )
+    private val titanFranchises = setOf("attack on titan", "shingeki no kyojin", "進撃の巨人")
+
+    private fun movieInstallmentMismatch(name: String, identity: PlaybackIdentity): Boolean {
+        val key = movieKey(releaseName(name))
+        val offered = movieOrdinal(key)
+        val titanNumber = titanMovieNumbers[identity.imdbId]?.takeIf { identity.catalogNamespace.isBlank() }
+        if (titanNumber != null) {
+            val titles = titanTitles.getValue(titanNumber)
+            val counterpart = titanTitles.getValue(if (titanNumber == 1) 2 else 1)
+            val aliasKey = movieKey(name)
+            if (counterpart.any { hasPhrase(aliasKey, it) } && titles.none { hasPhrase(aliasKey, it) }) return true
+            // A label after a complete film name may identify a split file, not a sequel.
+            if (offered != null && offered.explicitLabel && offered.franchise in titanFranchises &&
+                offered.number != titanNumber) return true
+        }
+        val expected = movieOrdinal(movieKey(identity.title))
+        return expected != null && offered != null && expected.franchise == offered.franchise &&
+            (expected.explicitLabel || offered.explicitLabel) && expected.number != offered.number
+    }
+
+    private fun movieOrdinal(key: String): MovieOrdinal? {
+        val label = filmNumber.find(key)
+        val number = label ?: terminalNumber.find(key) ?: return null
+        val prefix = key.take(number.range.first).trim()
+        if (prefix.length < 3) return null
+        val value = number.groupValues[1]
+        return MovieOrdinal(prefix, value.toIntOrNull() ?: (romanNumbers.indexOf(value) + 1), label != null)
+    }
+
+    private fun movieKey(value: String): String =
+        filenameKey(java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD).replace(accentMarks, ""))
+
+    private fun hasPhrase(name: String, phrase: String): Boolean = (" " + name + " ").contains(" " + phrase + " ")
+
+    private val sceneReleaseYear = Regex("""\b((?:19|20)\d{2})(?= (?:\d{3,4}p|4k|uhd|bluray|bdrip|web ?(?:rip|dl))\b)""")
+    private val genericTitleWords = setOf("unknown", "unlabeled", "video", "file", "source", "movie", "film", "feature", "stream", "release")
+    private val titanMovieYears = mapOf(1 to 2014, 2 to 2015)
+
+    private fun movieReleaseYearMismatch(name: String, identity: PlaybackIdentity): Boolean {
+        val number = titanMovieNumbers[identity.imdbId]?.takeIf { identity.catalogNamespace.isBlank() } ?: return false
+        val key = movieKey(name.substringAfterLast('/').substringAfterLast('\\').replace(releaseGroup, ""))
+        val claim = sceneReleaseYear.find(key) ?: return false
+        val year = claim.groupValues[1].toInt()
+        // A nearby release date can be local distribution. Recognized film and franchise names
+        // also override a later remaster/encode year; the exact counterpart guard runs first.
+        if (kotlin.math.abs(year - titanMovieYears.getValue(number)) <= 1) return false
+        if (hasPhrase(key, "aot") || hasPhrase(key, "shingeki") || titanFranchises.any { hasPhrase(key, it) } ||
+            titanTitles.getValue(number).any { hasPhrase(key, it) } || movieTitleMatches(name, identity.title)) return false
+        return key.take(claim.range.first).trim().split(' ').count { word ->
+            word.length >= 3 && word.any(Char::isLetter) && word !in genericTitleWords
+        } >= 2
+    }
+
+    fun isSourceMismatch(name: String, identity: PlaybackIdentity, directUrl: String = ""): Boolean {
+        fun mismatch(label: String) = when (identity.type) {
+            "movie" -> isMovieMismatch(label, identity)
+            "series" -> isExplicitMismatch(label, identity.season, identity.episode)
+            else -> false
+        }
+        if (mismatch(name)) return true
+        if (directUrl.isBlank()) return false
+        // Opaque paths do not identify a file. Only use a decoded final video filename.
+        val filename = runCatching { URI(directUrl).path?.substringAfterLast('/') }.getOrNull().orEmpty()
+        return videoExtension.containsMatchIn(filename) && mismatch(filename)
+    }
+
+    private fun isMovieMismatch(name: String, identity: PlaybackIdentity): Boolean {
+        if (movieInstallmentMismatch(name, identity) || movieReleaseYearMismatch(name, identity)) return true
+        val title = identity.title
+        if (seasonEpisode.containsMatchIn(name) || movieCrossEpisode.containsMatchIn(name)) return true
+        if (episodeLabel.containsMatchIn(name) && !(episodeWord.containsMatchIn(title) && movieTitleMatches(name, title))) return true
+        if (seasonLabel.containsMatchIn(name) && !(seasonLabel.containsMatchIn(title) && movieTitleMatches(name, title))) return true
+        val number = detachedNumber.matchEntire(releaseName(name)) ?: return false
+        val prefix = number.groupValues[1]
+        val range = number.groupValues[3].isNotEmpty()
+        return (range || number.groupValues[2].length >= 2) && !moviePart.containsMatchIn(prefix) && !movieTitleMatches(name, title)
+    }
+
+    private data class NumberedVideo(val id: Long, val stem: String, val number: Int, val padded: Boolean)
+
+    private fun movieChoices(files: List<VideoCandidate>, identity: PlaybackIdentity): List<VideoCandidate> {
+        val title = identity.title
+        val candidates = files.filterNot { isMovieMismatch(it.name, identity) }
+        // Anime packs sometimes expose only numbered leaves, without an S/E marker or title.
+        // Treat adjacent releases with a shared stem and padded numbers as corroborating evidence.
+        val numbered = candidates.mapNotNull { file ->
+            val name = releaseName(file.name)
+            val match = siblingNumber.matchEntire(name) ?: return@mapNotNull null
+            val prefix = match.groupValues[1]
+            if (moviePart.containsMatchIn(prefix) || movieTitleMatches(file.name, title)) return@mapNotNull null
+            val number = match.groupValues[2]
+            NumberedVideo(file.id, filenameKey(prefix), number.toInt(), number.length > 1 && number.startsWith('0'))
+        }
+        val episodicIds = numbered.groupBy { it.stem }.values.flatMap { group ->
+            val numbers = group.map { it.number }.distinct().sorted()
+            if (group.any { it.padded } && numbers.zipWithNext().any { (a, b) -> b == a + 1 }) group.map { it.id }
+            else emptyList()
+        }.toSet()
+        return candidates.filterNot { it.id in episodicIds }.ifEmpty {
+            val cause = when {
+                files.any { movieInstallmentMismatch(it.name, identity) } -> "a different movie installment"
+                files.any { movieReleaseYearMismatch(it.name, identity) } -> "a release for a different movie"
+                else -> "TV episode files"
+            }
+            throw IllegalStateException("This transfer contains $cause. Choose another source for this movie or browse files in your cloud library.")
+        }
+    }
+
+    private fun releaseName(value: String): String = value.substringAfterLast('/').substringAfterLast('\\')
+        .replace(videoExtension, "").replace(releaseGroup, "").replace(releaseTail, "").trim()
+
+    private fun movieTitleMatches(name: String, title: String): Boolean {
+        val key = " " + filenameKey(name) + " "
+        val exact = filenameKey(title)
+        if (exact.isNotBlank() && key.contains(" " + exact + " ")) return true
+        val subtitle = filenameKey(title.substringAfterLast(" - ", title.substringAfterLast(':', "")))
+        return subtitle.length >= 12 && subtitle.count { it == ' ' } >= 2 && key.contains(" " + subtitle + " ")
+    }
+
     fun isExplicitMismatch(name: String, season: Int, episode: Int): Boolean {
         val markers = episodes(name)
         return markers.isNotEmpty() && (season to episode) !in markers
@@ -197,7 +344,7 @@ internal object EpisodeFilename {
             throw IllegalStateException("TorBox returned conflicting video file identifiers. Refresh the cloud folder before selecting a file.")
         }
         val unique = videos.distinctBy { it.id }
-        if (identity.type == "movie") return unique
+        if (identity.type == "movie") return movieChoices(unique, identity)
         val matches = unique.filter { (identity.season to identity.episode) in episodes(it.name) }
         if (matches.isNotEmpty()) return matches
         val exact = unique.filter { filenameKey(it.name) == filenameKey(sourceTitle) && !isExplicitMismatch(it.name, identity.season, identity.episode) }
@@ -213,8 +360,11 @@ internal object EpisodeFilename {
         files.filter { filenameKey(it.name) == filenameKey(sourceTitle) }.singleOrNull()?.id
 
     fun select(files: List<VideoCandidate>, sourceTitle: String, identity: PlaybackIdentity): VideoCandidate {
-        val videos = files.filter { videoExtension.containsMatchIn(it.name) && !sample.containsMatchIn(it.name) }
-        if (videos.isEmpty()) throw IllegalStateException("This transfer does not contain a playable video file yet.")
+        val playable = files.filter { videoExtension.containsMatchIn(it.name) && !sample.containsMatchIn(it.name) }
+        if (playable.isEmpty()) throw IllegalStateException("This transfer does not contain a playable video file yet.")
+        val videos = if (identity.type == "movie") {
+            movieChoices(playable, identity)
+        } else playable
         val exact = videos.filter { filenameKey(it.name) == filenameKey(sourceTitle) }
         if (exact.size == 1 && (identity.type != "series" || !isExplicitMismatch(exact[0].name, identity.season, identity.episode))) {
             return exact[0]

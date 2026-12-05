@@ -2,24 +2,37 @@ Cameo - independent Android mobile and TV adaptation
 
 Standalone app made by Mark Mateo. Based on the original POV Kodi add-on by kodifitzwell.
 
-Original POV visual identity and fanart: kodifitzwell, sourced from POV 6.10.06 at https://github.com/kodifitzwell/repo (revision 2ea2eb7f330988ade16d388d3832b8e4b60c6b24). Those original assets retain their attribution. Cameo's five current launcher icons are carried over unchanged from the supplied Cameo Windows source. The upstream add-on manifest declares GNU GPL version 3. The original author is not affiliated with this Android adaptation.
+Original POV visual identity and fanart: kodifitzwell, from POV 6.10.06 at https://github.com/kodifitzwell/repo (revision 2ea2eb7f330988ade16d388d3832b8e4b60c6b24). The upstream add-on manifest declares GNU GPL version 3. The original assets retain their attribution. The transparent in-app POV wordmark is a generated cutout based on the original visual identity. The bundled Cameo launcher artwork is carried over from the supplied Cameo Windows source.
 
-The transparent in-app POV wordmark is a generated cutout based on that selected icon. The six October 26, 2026 design-preview images are generated concepts using the same POV visual identity. They are picker references, not screenshots of the running application; the interface renders native controls and live catalog artwork separately.
+Bundled design concept images are generated preview artwork. Cameo renders its interface separately using native controls and live catalog artwork.
 
-The new Android application source is provided under GNU GPL version 3. The accompanying source distribution includes the license text. Original assets are retained with their attribution. No upstream default application credentials are included in this application.
+Cameo's Android application source is provided under GNU GPL version 3. The accompanying source distribution and this APK include the license text. Cameo bundles no third-party application credentials.
 
 AndroidX Media3 - Android Open Source Project, Apache License 2.0. https://github.com/androidx/media
 Kotlin standard library - JetBrains, Apache License 2.0. https://github.com/JetBrains/kotlin
+ZXing Core 3.5.3 - Copyright (C) ZXing authors, Apache License 2.0. https://github.com/zxing/zxing/tree/zxing-3.5.3
+The complete Apache 2.0 license is provided as APACHE-2.0.txt beside this notice.
 
-Inter - the Inter Project Authors; Cormorant Garamond - the Cormorant Project Authors; Instrument Serif - the Instrument Serif Project Authors. These bundled fonts use the SIL Open Font License, Version 1.1. Font source attribution is in FONT_NOTICES.md beside this notice. The original licenses and copyright notices are included alongside the font files.
+Inter - the Inter Project Authors. Cormorant Garamond - the Cormorant Project Authors. Instrument Serif - the Instrument Serif Project Authors. These bundled fonts use the SIL Open Font License, version 1.1. Font attribution is in FONT_NOTICES.md beside this notice. Original license and copyright texts are included alongside the font files.
 
-Catalog metadata and artwork are supplied at runtime by Cinemeta / their respective rights holders. https://github.com/Stremio/stremio-addons
-Anime discovery metadata and artwork: Kitsu, https://kitsu.app/ and https://hummingbird-me.github.io/api-docs/ . Exact IMDb mapping fallback: Anime Kitsu, an independent metadata service by TheBeastLT, https://github.com/TheBeastLT/stremio-kitsu-anime . No provider source code or full mapping database is incorporated. These services and original artwork rights remain with their respective owners; this app is independent of them.
-Source-provider responses are supplied at runtime by the configured third-party provider. Providers are independent services; availability is not guaranteed.
+Appearance previews contain resized and cropped stills:
+- Sintel: (C) Blender Foundation | durian.blender.org. CC BY 3.0. https://durian.blender.org/sharing/ https://creativecommons.org/licenses/by/3.0/
+- Spring: (C) Blender Foundation | cloud.blender.org/spring. CC BY 4.0. https://studio.blender.org/projects/spring/pages/about/ https://creativecommons.org/licenses/by/4.0/
+- Sprite Fright: (CC) Blender Foundation | studio.blender.org. CC BY 1.0. https://studio.blender.org/projects/sprite-fright/pages/about/ https://creativecommons.org/licenses/by/1.0/
 
-TorBox, Trakt, Kodi and other names belong to their respective owners. This app is not an official TorBox, Trakt or Kodi product.
+Cameo's launch cue and TV navigation cues are original synthesized audio, supplied under GNU GPL version 3 with Cameo. The launch cue uses generated sine-wave partials. The matching source distribution includes its generator in scripts/generate-cameo-launch-sound.py.
+
+Catalog metadata and artwork are supplied at runtime by Cinemeta and their respective rights holders. https://github.com/Stremio/stremio-addons
+Anime discovery metadata and artwork: Kitsu, https://kitsu.app/ and https://hummingbird-me.github.io/api-docs/. Exact IMDb mapping fallback: Anime Kitsu, an independent metadata service by TheBeastLT, https://github.com/TheBeastLT/stremio-kitsu-anime. No provider source code or full mapping database is incorporated.
+Cast, crew and filmography use Wikidata structured data (CC0 1.0). https://www.wikidata.org/wiki/Wikidata:Licensing
+Wikimedia Commons portraits are retrieved at runtime. Cameo displays file-specific attribution with the creator's credit, source and license. Portrait thumbnails can be resized and cropped to fit the interface. https://commons.wikimedia.org/wiki/Commons:Reusing_content_outside_Wikimedia
+Cast headshots from The Movie Database (TMDb) use image links supplied by Cinemeta. Cameo displays TMDb provider credit and a source link for those images. This product uses the TMDb API but is not endorsed or certified by TMDb. https://www.themoviedb.org/
+Trailers are retrieved or played through YouTube, and remain subject to the rights holders' terms. No YouTube video files are bundled. https://www.youtube.com/t/terms
+Source-provider responses are supplied at runtime by configured third-party providers. Service and artwork rights remain with their respective owners.
+
+Apple, Apple TV, tvOS, iOS, iPadOS and Liquid Glass are Apple trademarks. Cameo is an independent project and is not affiliated with, endorsed by or sponsored by Apple Inc. TorBox, Trakt, Kodi, YouTube, VideoLAN and other names belong to their respective owners. Cameo is independent of those services and projects.
 
 Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
 GNU GPL version 3: https://www.gnu.org/licenses/gpl-3.0.txt
 
-Embedded VideoLAN LibVLC Android 3.7.7 (org.videolan.android:libvlc-all), Copyright VideoLAN and VLC authors. The Java/JNI bindings are licensed under LGPL 2.1 or later; see the complete LibVLC-LICENSE.txt packaged beside this notice. Native codecs, contrib libraries, assets, and the C++ runtime retain their respective licenses, including GPL components where enabled. Official binding source/build commit: https://code.videolan.org/videolan/libvlcjni/-/tree/0b8dc65efb203c86a0476bc337ddd99ecf1c0ef6 . Its native source recipe pins VLC 84177b2273abc5c4300234e6e18b55a4d2dd5a03 and the JNI repository's patches. Artifact, corresponding source/build provenance, and replacement/relinking instructions: docs/LIBVLC.md in the matching POV source distribution. The Java source JAR alone does not include the complete native corresponding sources. No VideoLAN endorsement is implied.
+Embedded VideoLAN LibVLC Android 3.7.7 (org.videolan.android:libvlc-all), Copyright VideoLAN and VLC authors. The Java/JNI bindings are licensed under LGPL 2.1 or later. The complete LibVLC-LICENSE.txt is packaged beside this notice. Native codecs, contrib libraries, assets and the C++ runtime retain their respective licenses, including GPL components where enabled. Official binding source/build commit: https://code.videolan.org/videolan/libvlcjni/-/tree/0b8dc65efb203c86a0476bc337ddd99ecf1c0ef6. Its native source recipe pins VLC 84177b2273abc5c4300234e6e18b55a4d2dd5a03 and the JNI repository's patches. See docs/LIBVLC.md in the matching Cameo source distribution for artifact identity, corresponding sources, build provenance and replacement/relinking instructions. Those sources are available in the separate LibVLC 3.7.7 corresponding-source companion.

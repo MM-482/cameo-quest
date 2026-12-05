@@ -6,8 +6,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-class PlaybackStore(context: Context) {
-    private val preferences = context.applicationContext.getSharedPreferences("playback", Context.MODE_PRIVATE)
+class PlaybackStore(context: Context, profileId: String = CameoProfiles.activeId(context)) {
+    private val shared = context.applicationContext.getSharedPreferences("playback", Context.MODE_PRIVATE)
+    private val preferences = context.applicationContext.getSharedPreferences(
+        CameoProfiles.scopedKey("playback", profileId), Context.MODE_PRIVATE
+    )
     data class Recent(val key: String, val title: String, val identity: PlaybackIdentity?, val position: Long, val duration: Long)
     data class Pending(val identity: PlaybackIdentity, val percent: Double, val action: String, val revision: String)
 
@@ -32,6 +35,25 @@ class PlaybackStore(context: Context) {
                     item.optLong("position"), item.optLong("duration"))
             }
         } catch (_: Exception) { emptyList() }
+    }
+
+    internal fun applyPeerProgress(rows: List<CameoSharedCatalog.Progress>) = synchronized(lock) {
+        val prior = recent()
+        val portable = prior.filterNot { it.key.startsWith("edition:") }.mapNotNull { row ->
+            CameoSharedCatalog.identity(row.identity, progress = true)?.let { CameoSharedCatalog.key(it) to row }
+        }.toMap()
+        val local = prior.filter { it.key.startsWith("edition:") || CameoSharedCatalog.identity(it.identity, progress = true) == null }
+        val imported = rows.take((40 - local.size).coerceAtLeast(0)).map { row ->
+            val current = portable[CameoSharedCatalog.key(row.identity)]
+            val key = current?.key ?: "media:" + row.identity.imdbId + ":" + row.identity.season + ":" + row.identity.episode
+            Recent(key, current?.title ?: row.identity.title, row.identity, row.position, row.duration)
+        }
+        val data = JSONArray()
+        (imported + local).take(40).forEach {
+            data.put(JSONObject().put("key", it.key).put("title", it.title)
+                .put("identity", it.identity?.toJson()).put("position", it.position).put("duration", it.duration))
+        }
+        check(preferences.edit().putString("recent", data.toString()).commit()) { "Playback progress could not be saved." }
     }
 
     fun resume(key: String): Long = recent().find { it.key == key }?.let {
@@ -101,11 +123,11 @@ class PlaybackStore(context: Context) {
 
     /** Disconnecting or changing the Trakt account must discard its unsent updates. */
     fun clearPending() = synchronized(lock) {
-        check(preferences.edit().remove("pending").commit()) { "Pending playback updates could not be removed." }
+        check(shared.edit().remove("pending").commit()) { "Pending playback updates could not be removed." }
     }
 
     private fun pendingLocked(): List<Pending> {
-        val array = try { JSONArray(preferences.getString("pending", "[]")) }
+        val array = try { JSONArray(shared.getString("pending", "[]")) }
             catch (_: Exception) { throw IllegalStateException("Saved playback updates could not be read.") }
         var migrated = false
         val result = (0 until array.length()).map { index ->
@@ -128,7 +150,7 @@ class PlaybackStore(context: Context) {
             array.put(JSONObject().put("identity", it.identity.toJson()).put("percent", it.percent)
                 .put("action", it.action).put("revision", it.revision))
         }
-        check(preferences.edit().putString("pending", array.toString()).commit()) { "Playback updates could not be saved." }
+        check(shared.edit().putString("pending", array.toString()).commit()) { "Playback updates could not be saved." }
     }
 
     private fun sameMedia(first: PlaybackIdentity, second: PlaybackIdentity): Boolean =

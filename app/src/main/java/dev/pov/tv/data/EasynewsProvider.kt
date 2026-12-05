@@ -26,7 +26,7 @@ internal class EasynewsProvider(private val http: ProviderTransport) {
             "fty[]" to "VIDEO", "safeO" to "1")
         val url = "$BASE/2.0/search/solr-search/advanced?" + params.joinToString("&") { Net.encode(it.first) + "=" + Net.encode(it.second) }
         return parseSearch(providerObject(http.request(url, headers = auth(username, password))))
-            .filterNot { identity.type == "series" && EpisodeFilename.isExplicitMismatch(it.name, identity.season, identity.episode) }
+            .filterNot { EpisodeFilename.isSourceMismatch(it.name, identity) }
     }
     internal fun parseSearch(json: JSONObject): List<ProviderFile> {
         val data = json.optJSONArray("data") ?: throw ApiException(0, "Easynews returned an unsupported search response. Its web interface may have changed.")

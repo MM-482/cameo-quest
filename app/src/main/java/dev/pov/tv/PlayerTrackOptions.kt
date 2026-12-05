@@ -20,7 +20,12 @@ internal data class PlayerTrackChoice(
     val selectable: Boolean = true,
     val selected: Boolean = false,
     val unavailableReason: String? = null,
-)
+    val presentation: PlayerSheetRowText = PlayerSheetRowText(label),
+) {
+    val focusKey: Any get() = TrackFocusKey(type, kind, group?.id, group?.getFormat(index)?.id, index)
+}
+
+private data class TrackFocusKey(val type: Int, val kind: TrackChoiceKind, val group: String?, val track: String?, val index: Int)
 
 /** Track overrides affect only the requested type; selecting subtitles never resets audio. */
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
@@ -33,24 +38,46 @@ internal object PlayerTrackOptions {
             PlayerTrackChoice("Automatic", type, TrackChoiceKind.AUTOMATIC, !disabled && overrides.isEmpty())
         )
         if (type == C.TRACK_TYPE_TEXT) result += PlayerTrackChoice("Off", type, TrackChoiceKind.OFF, disabled)
+        var ordinal = 0
         tracks.groups.filter { it.type == type }.forEach { group ->
             for (index in 0 until group.length) {
                 val checked = !disabled && overrides.any { it.mediaTrackGroup == group.mediaTrackGroup && index in it.trackIndices }
                 val selected = group.isTrackSelected(index)
                 val reason = unsupportedReason(group.getTrackSupport(index))
-                val trackLabel = label(group.getTrackFormat(index), result.count { it.kind == TrackChoiceKind.TRACK } + 1)
+                val labels = trackLabels(group.getTrackFormat(index), ++ordinal)
+                val state = when {
+                    selected -> if (type == C.TRACK_TYPE_AUDIO) "Playing" else "Active"
+                    checked && reason == null -> "Requested"
+                    else -> null
+                }
                 result += PlayerTrackChoice(
-                    trackLabel + buildString {
+                    labels.full + buildString {
                         if (selected) append(" · Selected for playback")
                         if (reason != null) append(" · Manual selection unavailable: $reason")
                         else if (checked && !selected) append(" · Requested")
                     },
                     type, TrackChoiceKind.TRACK, checked, group.mediaTrackGroup, index,
-                    selectable = reason == null, selected = selected, unavailableReason = reason
+                    selectable = reason == null, selected = selected, unavailableReason = reason,
+                    presentation = labels.row.copy(
+                        detail = listOfNotNull(labels.row.detail.takeIf(String::isNotBlank),
+                            reason?.let { "Unavailable: $it" }).joinToString(" · "),
+                        status = state,
+                    ),
                 )
             }
         }
-        return result
+        val titles = result.filter { it.kind == TrackChoiceKind.TRACK }
+            .groupingBy { it.presentation.title }.eachCount()
+        var trackNumber = 0
+        return result.map { choice ->
+            if (choice.kind != TrackChoiceKind.TRACK) return@map choice
+            trackNumber++
+            val row = choice.presentation
+            if (titles.getValue(row.title) == 1) choice else choice.copy(
+                presentation = row.copy(detail = listOf("Track $trackNumber", row.detail)
+                    .filter(String::isNotBlank).joinToString(" · "))
+            )
+        }
     }
 
     fun apply(parameters: TrackSelectionParameters, choice: PlayerTrackChoice): TrackSelectionParameters {
@@ -67,17 +94,23 @@ internal object PlayerTrackOptions {
         return builder.build()
     }
 
-    fun label(format: Format, ordinal: Int): String {
+    fun label(format: Format, ordinal: Int): String = trackLabels(format, ordinal).full
+
+    private data class TrackLabels(val full: String, val row: PlayerSheetRowText)
+
+    private fun trackLabels(format: Format, ordinal: Int): TrackLabels {
         val rawLanguage = format.language.orEmpty().trim().replace('_', '-')
-        val language = if (rawLanguage.isBlank() || rawLanguage.equals("und", true)) "Unknown language" else {
+        var languageNames = emptyList<String>()
+        val title = if (rawLanguage.isBlank() || rawLanguage.equals("und", true)) "Unknown language" else {
             val locale = Locale.forLanguageTag(rawLanguage)
             val display = locale.getDisplayName(Locale.getDefault()).ifBlank { rawLanguage }
             val native = locale.getDisplayName(locale).ifBlank { display }
-            (if (display.equals(native, true)) display else "$display / $native") + " [${rawLanguage.take(24)}]"
+            languageNames = listOf(display, native, rawLanguage)
+            if (display.equals(native, true)) display else "$display / $native"
         }
-        val parts = mutableListOf(language)
-        format.label?.takeIf { it.isNotBlank() && !it.equals(language, true) }?.let { parts += it.take(70) }
-        val codec = when (format.sampleMimeType) {
+        val language = if (languageNames.isEmpty()) title else "$title [${rawLanguage.take(24)}]"
+        val sourceLabel = format.label?.takeIf { it.isNotBlank() && !it.equals(language, true) }?.take(70)
+        val knownCodec = when (format.sampleMimeType) {
             "audio/mp4a-latm" -> "AAC"
             "audio/ac3" -> "AC-3"
             "audio/eac3" -> "E-AC-3"
@@ -95,18 +128,57 @@ internal object PlayerTrackOptions {
             "text/x-ssa" -> "SSA/ASS"
             "application/pgs" -> "PGS"
             "application/vobsub" -> "VobSub"
-            else -> format.codecs?.take(28) ?: format.sampleMimeType?.substringAfter('/')?.take(28)
+            else -> null
         }
-        codec?.takeIf(String::isNotBlank)?.let {
-            val profile = format.codecs?.takeIf { value -> value.isNotBlank() && !value.equals(it, true) }?.take(28)
-            parts += if (profile == null) it else "$it ($profile)"
+        val rawCodec = format.codecs?.trim()?.takeIf(String::isNotBlank)
+        val codec = knownCodec ?: rawCodec?.take(28) ?: format.sampleMimeType?.substringAfter('/')?.take(28)
+        val fullCodec = codec?.takeIf(String::isNotBlank)?.let {
+            val profile = rawCodec?.takeIf { value -> knownCodec != null && !value.equals(it, true) }?.take(28)
+            if (profile == null) it else "$it ($profile)"
         }
-        if (format.channelCount > 0) parts += "${format.channelCount} ch"
-        if (format.bitrate > 0) parts += "${format.bitrate / 1000} kb/s"
-        if (format.selectionFlags and C.SELECTION_FLAG_FORCED != 0) parts += "Forced"
-        if (format.roleFlags and C.ROLE_FLAG_COMMENTARY != 0) parts += "Commentary"
-        if (format.roleFlags and C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND != 0) parts += "SDH"
-        return "$ordinal. " + parts.distinct().joinToString(" · ")
+        val channels = "${format.channelCount} ch".takeIf { format.channelCount > 0 }
+        val flags = buildList {
+            if (format.bitrate > 0) add("${format.bitrate / 1000} kb/s")
+            if (format.selectionFlags and C.SELECTION_FLAG_FORCED != 0) add("Forced")
+            if (format.roleFlags and C.ROLE_FLAG_COMMENTARY != 0) add("Commentary")
+            if (format.roleFlags and C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND != 0) add("SDH")
+        }
+        val vendor = sourceLabel?.takeUnless { name ->
+            languageNames.any { it.equals(name.trim(), true) } ||
+                (format.channelCount == 2 && redundantStereoName(name, languageNames)) ||
+                genericTrackName(name, languageNames)
+        }
+        val compactCodec = when {
+            rawCodec?.startsWith("Text subtitles with various ", ignoreCase = true) == true -> knownCodec ?: "Text subtitles"
+            fullCodec.equals("MPEG AAC Audio", true) || fullCodec.equals("AAC (MPEG AAC Audio)", true) -> "AAC"
+            fullCodec == "x-vlc-unknown" || fullCodec == "x-vlc-subtitle" -> null
+            else -> fullCodec
+        }
+        val channelLabel = when (format.channelCount) {
+            1 -> "Mono"
+            2 -> "Stereo"
+            else -> channels
+        }
+        val full = (listOfNotNull(language, sourceLabel, fullCodec, channels) + flags).distinct().joinToString(" · ")
+        val detail = (listOfNotNull(vendor, compactCodec, channelLabel) + flags).distinct().joinToString(" · ")
+        return TrackLabels("$ordinal. $full", PlayerSheetRowText(title, detail))
+    }
+
+    private fun redundantStereoName(value: String, languages: List<String>): Boolean {
+        val name = value.trim()
+        return languages.any { language ->
+            name.equals("$language stereo", true) ||
+                languages.any { variant -> name.equals("$language stereo - [$variant]", true) }
+        }
+    }
+
+    private val genericTrackLabel = Regex("""Track\s+\d+(?:\s*-\s*\[([^\]]+)])?""", RegexOption.IGNORE_CASE)
+
+    private fun genericTrackName(value: String, languages: List<String>): Boolean {
+        if (languages.isEmpty()) return false
+        val match = genericTrackLabel.matchEntire(value.trim()) ?: return false
+        val qualifier = match.groupValues[1]
+        return qualifier.isEmpty() || languages.any { it.equals(qualifier, true) }
     }
 
     fun description(choices: List<PlayerTrackChoice>, type: Int, loading: Boolean): String {
@@ -121,7 +193,7 @@ internal object PlayerTrackOptions {
         val count = if (tracks.size == 1) "This file exposes only 1 $noun track." else "${tracks.size} $noun tracks in this file."
         val support = if (supported < tracks.size)
             " $supported manually selectable · ${tracks.size - supported} unavailable for manual selection." else ""
-        return "$count$support ✓ marks your preference. Active tracks say “Selected for playback”."
+        return (count + support).trim()
     }
 
     private fun unsupportedReason(support: Int): String? = when (support) {

@@ -42,6 +42,8 @@ internal class TvChoiceList(context: Context) : LinearLayout(context) {
          * a far-offscreen row when Down is pressed on the action immediately above them.
          */
         fun findNext(root: ViewGroup, focused: View, direction: Int): View? {
+            val grid = focused.parent as? CameoTvCatalogGrid
+            grid?.neighbor(focused, direction)?.takeIf(::eligible)?.let { return it }
             val vertical = direction == View.FOCUS_UP || direction == View.FOCUS_DOWN
             if (vertical) {
                 nextFrom(focused, direction)?.let { return it }
@@ -105,7 +107,6 @@ internal class TvChoiceRow(
     private fun px(value: Int) = (value * if(CameoDevice.isTelevision(context))resources.displayMetrics.widthPixels/960f else resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
     val cardHeight = px(if (eyebrow.isBlank()) 79 else 101)
     val gap = px(9)
-    private val labels = mutableListOf<TextView>()
 
     init {
         tag = key
@@ -122,7 +123,8 @@ internal class TvChoiceRow(
             isFocusable = false
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
-        fun label(value: String, size: Int, lines: Int, bold: Boolean): TextView = TextView(context).apply {
+        val labels = mutableListOf<Pair<TextView, Int>>()
+        fun label(value: String, size: Int, lines: Int, bold: Boolean, unfocusedInk: Int): TextView = TextView(context).apply {
             text = value
             setTextSize(TypedValue.COMPLEX_UNIT_PX, px(size).toFloat())
             typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
@@ -135,20 +137,70 @@ internal class TvChoiceRow(
             setTextIsSelectable(false)
             movementMethod = null
             setHorizontallyScrolling(false)
-            labels += this
+            labels += this to unfocusedInk
         }
-        if (eyebrow.isNotBlank()) column.addView(label(eyebrow, 10, 1, true), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(5) })
-        column.addView(label(title, 14, 2, true), LinearLayout.LayoutParams(-1, -2))
-        if (detail.isNotBlank()) column.addView(label(detail, 11, 1, false), LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(5) })
+        if (eyebrow.isNotBlank()) column.addView(label(eyebrow, 10, 1, true, palette.muted), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(5) })
+        column.addView(label(title, 14, 2, true, palette.text), LinearLayout.LayoutParams(-1, -2))
+        if (detail.isNotBlank()) column.addView(label(detail, 11, 1, false, palette.muted), LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(5) })
         addView(column, LayoutParams(-1, -1))
+        val television = CameoDevice.isTelevision(context)
+        // tvOS shows what a version offers as small badges beside it: 4K, Dolby Vision, Atmos, its size.
+        val badges = if (television) CameoSourceBadges.of("$title $detail") else emptyList()
+        val chips = badges.map { badge ->
+            TextView(context).apply {
+                text = badge.uppercase(java.util.Locale.ROOT)
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, px(9).toFloat())
+                typeface = Typeface.create("sans-serif", Typeface.BOLD)
+                letterSpacing = .04f
+                includeFontPadding = false
+                gravity = Gravity.CENTER
+                maxLines = 1
+                setPadding(px(6), 0, px(6), 0)
+            }
+        }
+        if (chips.isNotEmpty()) {
+            val strip = LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL or Gravity.END
+                isFocusable = false
+                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            chips.forEach { chip -> strip.addView(chip, LinearLayout.LayoutParams(-2, px(18)).apply { marginStart = px(5) }) }
+            addView(strip, LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = px(15) })
+            column.setPaddingRelative(px(15), px(10), px(16 + 64 * minOf(chips.size, 4)), px(10))
+        }
+        // Black and white give equal contrast on an opaque background at luminance 0.179.
+        val focusedInk = if (Color.luminance(palette.accent) >= .179f) Color.BLACK else Color.WHITE
         fun paint(focused: Boolean) {
+            if (television) {
+                // tvOS: clear glass at rest, a lit white plate under focus, and the same lift as every control.
+                background = GradientDrawable().apply {
+                    setColor(if (focused) 0xFFF5F5F7.toInt() else 0x1AFFFFFF)
+                    cornerRadius = px(14).toFloat()
+                    if (!focused) setStroke(px(1), 0x24FFFFFF)
+                }
+                foreground = null
+                labels.forEach { (label, unfocusedInk) -> label.setTextColor(if (focused) 0xFF1C1C1E.toInt() else unfocusedInk) }
+                chips.forEach { chip ->
+                    chip.setTextColor(if (focused) 0xFF3A3A3C.toInt() else 0xD9FFFFFF.toInt())
+                    chip.background = GradientDrawable().apply {
+                        cornerRadius = px(4).toFloat()
+                        setStroke(px(1), if (focused) 0x993A3A3C.toInt() else 0x8CFFFFFF.toInt())
+                    }
+                }
+                // Full-width cards rise on their shadow without growing: growing would push past the page edge.
+                animate().cancel()
+                if (isLaidOut && CameoTvGlassPreferences.motionEnabled(context))
+                    animate().translationZ(if (focused) px(6).toFloat() else 0f).setDuration(160L).start()
+                else translationZ = if (focused) px(6).toFloat() else 0f
+                return
+            }
             background = GradientDrawable().apply {
                 setColor(if (focused) palette.accent else palette.panel)
                 cornerRadius = px(7).toFloat()
             }
             foreground = FocusRingDrawable(if (focused) palette.accent else palette.border,
                 px(7).toFloat(), focused, px(if (focused) 2 else 1).toFloat())
-            labels.forEach { it.setTextColor(if (focused) Color.rgb(4, 15, 24) else palette.text) }
+            labels.forEach { (label, unfocusedInk) -> label.setTextColor(if (focused) focusedInk else unfocusedInk) }
         }
         setOnFocusChangeListener { _, focused -> paint(focused) }
         setOnClickListener { action() }

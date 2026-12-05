@@ -194,5 +194,7 @@ object Net {
         } catch (_: Exception) { 0 }
     }
 
-    private val PUBLIC_METADATA_HOSTS = setOf("v3-cinemeta.strem.io", "cinemeta-catalogs.strem.io")
+    // Cinemeta's own hosts. Since late 2026 it sends the details of newer titles on to "cinemeta-live"
+    // (seen 2026-12-04 for tt33350512); refusing that host left such titles unable to open.
+    private val PUBLIC_METADATA_HOSTS = setOf("v3-cinemeta.strem.io", "cinemeta-catalogs.strem.io", "cinemeta-live.strem.io")
 }
