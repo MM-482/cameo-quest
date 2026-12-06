@@ -179,9 +179,9 @@ internal class CameoTvSearch(
             // The kit's hint ends 2 points inside the page margin (1838 of 1920).
             setPadding(0, 0, ui.px(1), 0)
         }
-        field.addView(NavigationIconView(context, "search", CameoTvKit.TEXT_SECONDARY).apply {
+        field.addView(NavigationIconView(context, "search", if (CameoSpatial.active) 0x99FFFFFF.toInt() else CameoTvKit.TEXT_SECONDARY).apply {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, params(26, 26))
+        }, if (CameoSpatial.active) (20f * context.resources.displayMetrics.widthPixels / 1280f).toInt().let { LinearLayout.LayoutParams(it, it) } else params(26, 26))
         input.apply {
             tag = "tv:search:input"
             setTextColor(CameoTvKit.TEXT)
@@ -225,9 +225,9 @@ internal class CameoTvSearch(
         field.addView(input, LinearLayout.LayoutParams(0, -1, 1f))
         field.addView(clear, params(40, 33, end = 6))
         field.addView(phoneButton, LinearLayout.LayoutParams(-2, ui.px(33)).apply { marginStart = ui.px(8) })
-        panel.addView(field, params(-1, 44, bottom = 14))
+        if (CameoSpatial.active) visionField(field) else panel.addView(field, params(-1, 44, bottom = 14))
         // The kit's scope bar: a segmented control (white at 20%, 12 point corners) centred on the page.
-        for (bar in listOf(filters, animeTypes)) bar.background = ui.rounded(0x33FFFFFF, 6)
+        for (bar in listOf(filters, animeTypes)) if (CameoSpatial.active) CameoTvSegmentedBar.visionPicker(bar) else bar.background = ui.rounded(0x33FFFFFF, 6)
         panel.addView(filters, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = ui.px(12) })
         panel.addView(animeTypes, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = ui.px(10) })
         // As on tvOS the keyboard is one line across the panel, with suggestions under it.
@@ -235,7 +235,7 @@ internal class CameoTvSearch(
         keyboard.view.visibility = View.GONE
         workspace.addView(keyboard.view, params(-1, -2, bottom = 12))
         // The kit's hairline between the keyboard and what it found: white at 30%.
-        workspace.addView(View(context).apply {
+        if (!CameoSpatial.active) workspace.addView(View(context).apply {
             tag = "tv:search:separator"
             setBackgroundColor(CameoTvKit.TEXT_TERTIARY)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -244,8 +244,9 @@ internal class CameoTvSearch(
         panel.addView(workspace, params(-1, -2))
         panel.addView(results, params(-1, -2))
         filters.visibility = if (state.animeOnly) View.GONE else View.VISIBLE
+        val choiceHeight = if (CameoSpatial.active) (36f * context.resources.displayMetrics.widthPixels / 1280f).toInt() else ui.px(33)
         TvSearchFilter.entries.forEach { type ->
-            filters.addView(segment(type.label, "tv:search:filter:${type.key}") { select(type) }, params(-2, 33))
+            filters.addView(segment(type.label, "tv:search:filter:${type.key}") { select(type) }, LinearLayout.LayoutParams(-2, choiceHeight))
         }
         for ((key, label) in animeFormats) {
             animeTypes.addView(segment(label, "tv:search:anime-type:$key") {
@@ -254,7 +255,7 @@ internal class CameoTvSearch(
                     state.animeOffset = 0
                     refresh()
                 }
-            }, params(-2, 33))
+            }, LinearLayout.LayoutParams(-2, choiceHeight))
         }
         panel.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(view: View) {
@@ -341,6 +342,7 @@ internal class CameoTvSearch(
 
     fun showKeyboard() {
         if (!panel.isAttachedToWindow) return
+        if (CameoSpatial.active) { visionTyping(); return }
         if (!keyboardOpen) {
             keyboardOpen = true
             keyboard.view.visibility = View.VISIBLE
@@ -937,7 +939,39 @@ internal class CameoTvSearch(
                 view.translationZ = if (focused) ui.px(6).toFloat() else 0f
             }
             setOnClickListener { action() }
+            if (CameoSpatial.active) CameoTvSegmentedBar.visionChoice(this, ui)
         }
+
+    /**
+     * Search on the Quest, as visionOS has it: a capsule of glass 44 points tall at the top of the page with a
+     * magnifier and Regular 17 type (the hint at 60%), which brings up the headset's own keyboard. tvOS's keyboard on
+     * the page and "Type on phone" have no place there.
+     */
+    private fun visionField(field: LinearLayout) {
+        val point = context.resources.displayMetrics.widthPixels / 1280f
+        fun pt(value: Float) = (value * point).toInt()
+        field.background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 22f * point; setColor(0x24000000) }
+        field.setPadding(pt(14f), 0, pt(10f), 0)
+        phoneButton.visibility = View.GONE
+        input.apply {
+            typeface = ui.font(400)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, CameoTvTextStyle.size(17f * point))
+            setHintTextColor(0x99FFFFFF.toInt())
+            setPadding(pt(8f), 0, pt(8f), 0)
+            showSoftInputOnFocus = true
+            isFocusableInTouchMode = true
+            setOnClickListener { visionTyping() }
+            setOnFocusChangeListener { _, _ -> field.foreground = null }
+        }
+        panel.addView(field, LinearLayout.LayoutParams(-1, pt(44f)).apply { bottomMargin = pt(16f) })
+    }
+
+    /** The headset's keyboard for the search field. */
+    private fun visionTyping() {
+        input.requestFocus()
+        val keyboard = context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+        input.post { keyboard?.showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }
+    }
 
     private fun cancel() {
         revision++
@@ -971,7 +1005,8 @@ internal class CameoTvControlStyle(private val ui: ConceptUi, private val palett
     val border = ui.alpha(palette.text, 34)
     val activeAccent = if (light) 0xFF3D6352.toInt() else 0xFFE5E5EA.toInt()
     private val ivory = 0xFFF5F5F7.toInt()
-    private val ink = 0xFF1C1C1E.toInt()
+    /** Type on a focused plate: the kit's black. */
+    private val ink = CameoTvKit.INK
 
     fun labelColors(resting: Int = palette.text) = ColorStateList(
         arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf(android.R.attr.state_focused), intArrayOf()),
@@ -992,7 +1027,8 @@ internal class CameoTvControlStyle(private val ui: ConceptUi, private val palett
         val edge = if (light) ui.alpha(ink, 100) else 0xFFFFFFFF.toInt()
         val activeFill = colors.evaluate(.14f, panel, activeAccent) as Int
         // On the dark canvas a control is the kit's platter: white at 20% with 12 point corners, white at 90% under focus.
-        val corner = if (light) radius else 6
+        // In the Quest's visionOS window it is visionOS's capsule on its softer platter, brightening under the pointer.
+        val corner = if (CameoSpatial.active) 999 else if (light) radius else 6
         addState(intArrayOf(-android.R.attr.state_enabled), ui.rounded(ui.alpha(panel, 120), corner))
         addState(intArrayOf(focus, pressed), if (light) ui.rounded(0xFFE1D5C8.toInt(), corner, edge) else ui.rounded(0xFFD9D9DE.toInt(), corner))
         addState(intArrayOf(focus), if (light) ui.gradient(intArrayOf(0xFFFFFBF4.toInt(), ivory, 0xFFECE0D2.toInt()),
@@ -1001,7 +1037,7 @@ internal class CameoTvControlStyle(private val ui: ConceptUi, private val palett
         addState(intArrayOf(selected), if (light) ui.rounded(activeFill, corner, ui.alpha(activeAccent, 160))
             else ui.rounded(0x4DFFFFFF, corner))
         addState(intArrayOf(), if (light) ui.rounded(panel, corner, border)
-            else ui.rounded(0x33FFFFFF, corner))
+            else ui.rounded(if (CameoSpatial.active) CameoTvKit.VISION_PLATTER else 0x33FFFFFF, corner))
     }
 
     /**
@@ -1011,6 +1047,9 @@ internal class CameoTvControlStyle(private val ui: ConceptUi, private val palett
     fun moveFocus(view: View, focused: Boolean) {
         val lift = if (focused) ui.px(6).toFloat() else 0f
         val zoom = if (focused) focusScale(view) else 1f
+        // A control standing at its row's start grows away from it: the page cuts whatever passes its side.
+        if (focused && view.left <= ui.px(2)) { view.pivotX = 0f; view.pivotY = view.height / 2f }
+        else if (focused) { view.pivotX = view.width / 2f; view.pivotY = view.height / 2f }
         view.animate().cancel()
         if (view.isLaidOut && view.isAttachedToWindow && CameoTvGlassPreferences.motionEnabled(view.context)) {
             view.animate().scaleX(zoom).scaleY(zoom).translationZ(lift).setDuration(if (focused) 170L else 140L)
@@ -1024,8 +1063,14 @@ internal class CameoTvControlStyle(private val ui: ConceptUi, private val palett
 
     private val focusEasing = android.view.animation.PathInterpolator(.2f, .8f, .25f, 1f)
 
+    /** The kit's focused button: 21 points wider (405 from 384), within 2% to 8% of a control's size. */
     private fun focusScale(view: View): Float {
         val width = view.width.takeIf { it > 0 } ?: return 1.04f
-        return (1f + ui.px(14).toFloat() / width).coerceIn(1.02f, 1.1f)
+        return (1f + CameoTvKitList.ptf(ui, FOCUS_GROWTH) / width).coerceIn(1.02f, 1.08f)
+    }
+
+    companion object {
+        /** How much wider a focused button is in the kit, in its points. */
+        const val FOCUS_GROWTH = 21f
     }
 }

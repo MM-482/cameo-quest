@@ -34,6 +34,8 @@ import kotlin.math.roundToInt
 internal class CameoTvPlayerChrome(private val playerView: PlayerView) : TimeBar.OnScrubListener {
     companion object {
         val PROGRESS = androidx.media3.ui.R.id.exo_progress
+        /** The visionOS kit's skips: back and ahead 15 seconds. */
+        private const val SKIP_MS = 15_000L
         val quickIds = listOf(R.id.cameo_player_replay, R.id.cameo_player_speed, R.id.pov_subtitles, R.id.pov_audio, R.id.pov_browse)
         val tabIds = listOf(R.id.pov_player_info, R.id.cameo_player_insight, R.id.pov_player_episodes, R.id.pov_player_chapters,
             R.id.pov_player_scenes, R.id.pov_player_options, R.id.pov_skip_chapter)
@@ -66,6 +68,8 @@ internal class CameoTvPlayerChrome(private val playerView: PlayerView) : TimeBar
     private val context = playerView.context
     private val density = context.resources.displayMetrics.density
     private val mode = CameoTvLiquidGlass.mode(context)
+    /** On the Quest the controls are visionOS's video bar (src/quest's layout), drawn from the visionOS kit. */
+    private val vision = CameoSpatial.active
     private val motion get() = CameoTvGlassPreferences.motionEnabled(context)
     private val focusEasing = PathInterpolator(.2f, .9f, .25f, 1f)
     private val strip = playerView.findViewById<LinearLayout>(R.id.pov_bottom_scrim)
@@ -76,7 +80,7 @@ internal class CameoTvPlayerChrome(private val playerView: PlayerView) : TimeBar
     private val remaining = playerView.findViewById<TextView>(R.id.cameo_player_remaining)
     private var timeShadow = 0
     private val times = playerView.findViewById<View>(R.id.cameo_player_tv_times)
-    private val track = CameoTvScrubberTrack(density, mode)
+    private val track = CameoTvScrubberTrack(density, mode, vision)
     private val pauseGlyph = PauseGlyph(density)
     private var lastQuick = R.id.pov_subtitles
     private var lastTab = R.id.pov_player_info
@@ -102,6 +106,19 @@ internal class CameoTvPlayerChrome(private val playerView: PlayerView) : TimeBar
     }
 
     init {
+        if (vision) styleVision() else styleTelevision()
+        bar.setKeyTimeIncrement(10_000L)
+        bar.defaultFocusHighlightEnabled = false
+        bar.isFocusableInTouchMode = true
+        bar.overlay.add(track)
+        bar.addOnLayoutChangeListener(fitTrack)
+        bar.addListener(this)
+        bar.setOnFocusChangeListener { _, focused -> track.setFocused(focused, motion) }
+        position.addTextChangedListener(positionWatcher)
+        linkFocus()
+    }
+
+    private fun styleTelevision() {
         strip.background = CameoTvPlayerShade(mode)
         val shadow = if (mode == CameoTvLiquidGlass.Mode.CONTRAST) 0xE6000000.toInt() else 0x8C000000.toInt()
         title.typeface = typeface(context, 700)
@@ -150,15 +167,146 @@ internal class CameoTvPlayerChrome(private val playerView: PlayerView) : TimeBar
             tab.setPaddingRelative(dp(15), 0, dp(15), 0)
             prepare(tab, 214f / 204f)
         }
-        bar.setKeyTimeIncrement(10_000L)
-        bar.defaultFocusHighlightEnabled = false
-        bar.isFocusableInTouchMode = true
-        bar.overlay.add(track)
-        bar.addOnLayoutChangeListener(fitTrack)
-        bar.addListener(this)
-        bar.setOnFocusChangeListener { _, focused -> track.setFocused(focused, motion) }
-        position.addTextChangedListener(positionWatcher)
-        linkFocus()
+    }
+
+    /**
+     * The visionOS kit's video bottom bar (1008 x 200 points): glass with 54 point corners (on the Quest the room
+     * behind cannot be blurred, so it is the window's deeper glass, CameoSpatial.WindowGlass); a title plate of white
+     * at 14% with 18 point corners holding the title (SF Pro Medium 24, centred), the episode line as the kit's
+     * outlined chip (Medium 16, a 1 point white outline with 10 point corners, 14 by 10 points around the text) and
+     * the list button; round glyph buttons with nothing behind them at rest, lit by visionOS's hover plate when
+     * pointed at. The kit has no clock on its bar: the time either side of the scrubber is Cameo's, Medium 15 at 60%.
+     */
+    private fun styleVision() {
+        val point = context.resources.displayMetrics.widthPixels / 1280f
+        fun pt(value: Float) = (value * point).roundToInt()
+        fun size(view: TextView, points: Float) =
+            view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, CameoTvTextStyle.size(points * point))
+        strip.background = CameoSpatial.WindowGlass(54f * point, 1.4f * point)
+        strip.elevation = 0f
+        title.typeface = typeface(context, 510)
+        size(title, 24f)
+        title.setShadowLayer(0f, 0f, 0f, 0)
+        detail.typeface = typeface(context, 510)
+        size(detail, 16f)
+        detail.setShadowLayer(0f, 0f, 0f, 0)
+        detail.setPadding(pt(14f), pt(10f), pt(14f), pt(10f))
+        detail.background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = 10f * point
+            setStroke(pt(1f).coerceAtLeast(1), 0xFFFFFFFF.toInt())
+        }
+        for (time in listOf(position, remaining)) {
+            time.typeface = typeface(context, 510)
+            size(time, 15f)
+            time.setShadowLayer(0f, 0f, 0f, 0)
+        }
+        playerView.findViewWithTag<View>("cameo-vision:title")?.let { plate ->
+            plate.background = android.graphics.drawable.StateListDrawable().apply {
+                fun fill(color: Int) = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 18f * point; setColor(color) }
+                addState(intArrayOf(android.R.attr.state_hovered), fill(0x33FFFFFF))
+                addState(intArrayOf(), fill(0x24FFFFFF))
+            }
+            // The title opens what Cameo knows about the film or episode, as the television's Info tab does.
+            plate.setOnClickListener { playerView.findViewById<View>(R.id.pov_player_info)?.performClick() }
+            plate.contentDescription = "Info"
+        }
+        // Each glyph button: (kit box, glyph width, glyph height) in points.
+        val glyphs = mapOf(
+            R.id.pov_browse to Triple(38f, 23f, 24f), R.id.pov_audio to Triple(44f, 31f, 22f),
+            androidx.media3.ui.R.id.exo_play_pause to Triple(54f, 27f, 30f), R.id.pov_subtitles to Triple(32f, 22f, 22f),
+        )
+        for ((id, box) in glyphs) playerView.findViewById<ImageView>(id)?.let { visionGlyph(it, box, point) }
+        for (tag in listOf("cameo-vision:back", "cameo-vision:forward")) {
+            playerView.findViewWithTag<ImageView>(tag)?.let { visionGlyph(it, Triple(32f, 21f, 23f), point) }
+        }
+        playerView.findViewWithTag<ImageView>("cameo-vision:theater")?.let { theater ->
+            visionGlyph(theater, Triple(32f, 24f, 18f), point)
+            // On, it is visionOS's Selected button: white with a black glyph.
+            theater.background = android.graphics.drawable.StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_selected), android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(0xF5FFFFFF.toInt())
+                })
+                addState(intArrayOf(), CameoSpatial.hoverPlate(oval = true))
+            }
+            theater.imageTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_selected), intArrayOf()),
+                intArrayOf(0xFF000000.toInt(), 0xFFFFFFFF.toInt()))
+            theater.isSelected = CameoSpatial.theater
+            theater.setOnClickListener {
+                CameoSpatial.theater(!CameoSpatial.theater)
+                theater.isSelected = CameoSpatial.theater
+            }
+        }
+        playerView.findViewWithTag<View>("cameo-vision:back")?.setOnClickListener { skip(-SKIP_MS) }
+        playerView.findViewWithTag<View>("cameo-vision:forward")?.setOnClickListener { skip(SKIP_MS) }
+        for (id in listOf(R.id.pov_player_episodes, R.id.pov_player_chapters)) {
+            playerView.findViewById<Button>(id)?.let { visionButton(it, R.drawable.cameo_vision_list, 28f, 18f, 13f, point) }
+        }
+        playerView.findViewById<Button>(R.id.pov_player_options)?.let { visionButton(it, R.drawable.pov_ic_more, 32f, 22f, 22f, point) }
+        playerView.findViewById<Button>(R.id.pov_skip_chapter)?.let { skip ->
+            // visionOS's Regular button over the film: 44 points tall, 20 points either side, Semibold 17.
+            skip.background = CameoSpatial.WindowGlass(22f * point, 1.4f * point)
+            skip.foreground = visionPlate(oval = false, corner = 22f * point)
+            skip.backgroundTintList = null
+            skip.stateListAnimator = null
+            skip.isAllCaps = false
+            skip.typeface = typeface(context, 590)
+            size(skip, 17f)
+            skip.setTextColor(0xFFFFFFFF.toInt())
+            skip.minWidth = 0; skip.minimumWidth = 0; skip.minHeight = 0; skip.minimumHeight = 0
+            skip.setPadding(pt(20f), 0, pt(20f), 0)
+        }
+    }
+
+    /** visionOS's hover plate: nothing at rest, white at 22% when pointed at or focused, a little more when pressed. */
+    private fun visionPlate(oval: Boolean, corner: Float = 0f) = android.graphics.drawable.StateListDrawable().apply {
+        fun plate(color: Int) = android.graphics.drawable.GradientDrawable().apply {
+            if (oval) shape = android.graphics.drawable.GradientDrawable.OVAL else cornerRadius = corner
+            setColor(color)
+        }
+        addState(intArrayOf(android.R.attr.state_pressed), plate(0x4DFFFFFF))
+        addState(intArrayOf(android.R.attr.state_hovered), plate(CameoTvKit.VISION_HOVER))
+        addState(intArrayOf(android.R.attr.state_focused), plate(CameoTvKit.VISION_HOVER))
+        addState(intArrayOf(), plate(0))
+    }
+
+    private fun visionGlyph(button: ImageView, box: Triple<Float, Float, Float>, point: Float) {
+        val (side, wide, high) = box
+        button.background = visionPlate(oval = true)
+        button.scaleType = ImageView.ScaleType.FIT_CENTER
+        button.imageTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
+        val inset = ((side - maxOf(wide, high)) / 2f * point).roundToInt()
+        button.setPadding(inset, inset, inset, inset)
+        button.defaultFocusHighlightEnabled = false
+        button.stateListAnimator = null
+        button.elevation = 0f
+    }
+
+    private fun visionButton(button: Button, glyph: Int, side: Float, wide: Float, high: Float, point: Float) {
+        val image = androidx.core.content.ContextCompat.getDrawable(context, glyph)?.mutate() ?: return
+        image.setTint(0xFFFFFFFF.toInt())
+        val x = ((side - wide) / 2f * point).roundToInt()
+        val y = ((side - high) / 2f * point).roundToInt()
+        button.background = android.graphics.drawable.LayerDrawable(arrayOf(visionPlate(oval = true),
+            android.graphics.drawable.InsetDrawable(image, x, y, x, y)))
+        button.backgroundTintList = null
+        button.stateListAnimator = null
+        button.text = ""
+        button.minWidth = 0; button.minimumWidth = 0; button.minHeight = 0; button.minimumHeight = 0
+        button.setPadding(0, 0, 0, 0)
+        button.defaultFocusHighlightEnabled = false
+        button.elevation = 0f
+    }
+
+    /** The kit's 15 second skips. The playhead moves at once; the picture follows when the stream has caught up. */
+    private fun skip(by: Long) {
+        val player = playerView.player ?: return
+        if (!player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) return
+        val duration = player.duration.takeIf { it > 0L }
+        val target = (player.currentPosition + by).coerceAtLeast(0L).let { if (duration != null) it.coerceAtMost(duration) else it }
+        player.seekTo(target)
+        settledPosition = target
+        settleUntil = SystemClock.uptimeMillis() + 1_500L
+        refresh(player)
     }
 
     private fun kitInk() = android.content.res.ColorStateList(
@@ -221,11 +369,12 @@ internal class CameoTvPlayerChrome(private val playerView: PlayerView) : TimeBar
         val speed = player?.playbackParameters?.speed?.takeIf { it > 0f } ?: 1f
         val ends = if (duration > 0L && player?.isCurrentMediaItemLive != true)
             "Ends at " + endClock.format(java.util.Date(System.currentTimeMillis() + ((duration - at) / speed).toLong())) else ""
-        val label = if (ends.isEmpty()) left else "$ends   $left"
+        // The Quest's bar keeps the time short beside its scrubber: only what is left.
+        val label = if (ends.isEmpty() || vision) left else "$ends   $left"
         if (label != shownRemaining) {
             shownRemaining = label
             // "Ends at" is the kit's unfocused time label: the same type at half strength.
-            remaining.text = if (ends.isEmpty()) left else android.text.SpannableString(label).apply {
+            remaining.text = if (ends.isEmpty() || vision) left else android.text.SpannableString(label).apply {
                 setSpan(android.text.style.ForegroundColorSpan(CameoTvKit.TEXT_SECONDARY), 0, ends.length, 0)
             }
         }
@@ -235,13 +384,16 @@ internal class CameoTvPlayerChrome(private val playerView: PlayerView) : TimeBar
             player.playbackState != Player.STATE_IDLE && player.playbackState != Player.STATE_ENDED
         if (nowPaused != paused) {
             paused = nowPaused
-            position.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, if (paused) pauseGlyph else null, null)
+            // The Quest's bar shows play or pause on its own button.
+            if (!vision) position.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, if (paused) pauseGlyph else null, null)
             position.contentDescription = if (paused) "Paused at ${position.text}" else null
         }
         placePosition()
     }
 
     private fun placePosition() {
+        // The Quest's clock sits beside its scrubber and does not follow the playhead.
+        if (vision) return
         val row = times.width
         if (row <= 0) return
         val text = position.text
@@ -312,6 +464,7 @@ internal class CameoTvPlayerChrome(private val playerView: PlayerView) : TimeBar
      * around the 68 by 30 point digits), black digits.
      */
     private fun showScrubPlate(show: Boolean) {
+        if (vision) return
         if (show == (position.background != null)) return
         val unit = position.resources.displayMetrics.widthPixels / 1920f
         if (show) {

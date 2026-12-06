@@ -48,6 +48,8 @@ internal class CameoTvScrollView(context: Context) : ScrollView(context) {
     }
 
     fun revealWithMotion(view: View, inset: Int, obstruction: Rect?) {
+        // On the Quest focus that follows the pointer never moves the page (CameoSpatial.steadyFocus).
+        if (CameoSpatial.pointerFocusing) return
         val content = getChildAt(0) ?: return
         view.getDrawingRect(focusRect)
         offsetDescendantRectToMyCoords(view, focusRect)

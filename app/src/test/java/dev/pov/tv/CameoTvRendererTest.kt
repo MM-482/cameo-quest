@@ -187,7 +187,9 @@ class CameoTvRendererTest {
                 descendants(shell.root).first { (it.tag as? String)?.startsWith("cameo-tv:resume:") == true }.performClick()
                 assertEquals(listOf(recent.first()), resumed)
                 assertTrue(images.isNotEmpty()); assertFalse(images.any { it.contains("theme_previews") || it.contains("concepts-2026") })
-                assertEquals(if (theme.cameoDesign == CameoDesign.AFTER_HOURS) View.VISIBLE else View.GONE, shell.heroBackdrop.visibility)
+                // Every theme's Home is the Apple TV app's: the featured picture fills the screen behind the tab bar.
+                assertEquals(View.VISIBLE, shell.heroBackdrop.visibility)
+                assertTrue("${theme.id} picture covers the whole screen", shell.heroBackdrop.height >= screenHeight)
                 shell.body.removeAllViews()
                 shell.body.addView(TextView(activity).apply { text = "Movies" })
                 ConceptShellRenderer.applyContentInsets(shell.scroller, theme, false)
@@ -392,14 +394,19 @@ class CameoTvRendererTest {
             val secondCard = descendants(discover).first { it.tag == "cameo-tv:poster:movie:tt2222222" }
             assertTrue(secondCard.requestFocus())
             // The hero follows once the focused poster's light has crossed it.
+            // Select already acts on the new title; its words wait for its picture (which never comes here) at most a moment.
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(CameoTvPosterDepth.settledAfterFocusMillis(activity) + 60))
+            shell.root.findViewWithTag<View>("cameo-tv:hero:explore").performClick()
+            assertEquals(listOf(second), opened)
+            opened.clear()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(CameoTvRenderer.COPY_WAITS_MS))
             assertSame(canvas, shell.root.findViewWithTag<View>("cameo-tv:home:${ThemeSpec.CAMEO_GLASS.id}"))
             assertEquals(second.title, title.text.toString())
             shell.root.findViewWithTag<View>("cameo-tv:hero:explore").performClick()
             assertEquals(listOf(second), opened)
             val firstCard = descendants(discover).first { it.tag == "cameo-tv:poster:movie:tt1111111" }
             assertTrue(firstCard.requestFocus())
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(CameoTvPosterDepth.settledAfterFocusMillis(activity) + 400))
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(CameoTvPosterDepth.settledAfterFocusMillis(activity) + CameoTvRenderer.COPY_WAITS_MS + 60))
             assertEquals(first.title, title.text.toString())
             assertEquals("tv:home:featured:movie:${first.imdbId}", shell.backdropArt.getTag(R.id.cameo_artwork_origin))
             // Each move fades through the same picture; adding and removing one per move laid out all of Home.

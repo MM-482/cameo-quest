@@ -93,9 +93,11 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
     }
 
     fun shell(destinations: List<ConceptDestination>, selected: () -> String): ConceptShellViews {
-        val root = FrameLayout(context).apply {
+        val root = (if (CameoSpatial.active) CameoSpatial.RoundedWindowFrame(context) else FrameLayout(context)).apply {
             tag = "cameo-tv:root:${theme.id}"
-            setBackgroundColor(p.background)
+            // The screen of Apple's tvOS kit behind pages without artwork of their own (the Library, Settings, lists):
+            // its material over a blurred wallpaper. Pages with artwork cover it with their own.
+            background = CameoTvKitBackdrop()
             clipChildren = false
         }
         // The shell paints the whole canvas itself. A window background underneath would be filled again every frame.
@@ -116,6 +118,10 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
             background = fade(intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, p.background))
         }
         backdrop.addView(art, FrameLayout.LayoutParams(-1, -1))
+        // The Apple TV Home's lower part: the featured picture blurred and darkened under the kit's feathered mask.
+        val feather = CameoTvHomeFeather(context)
+        art.onArtwork = feather::follow
+        backdrop.addView(feather, FrameLayout.LayoutParams(-1, -1))
         backdrop.addView(sideShade, FrameLayout.LayoutParams(-1, -1))
         backdrop.addView(floorShade, FrameLayout.LayoutParams(-1, -1))
         root.addView(backdrop, FrameLayout.LayoutParams(-1, px(356)))
@@ -163,16 +169,16 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
         fun barHasFocus() = barViews.any { it.hasFocus() }
         scroller.setOnScrollChangeListener { _, _, y, _, _ ->
             backdrop.translationY = -y.toFloat()
-            tuckBar(y > px(28) && !barHasFocus())
+            tuckBar(y > px(TUCK_AFTER) && !barHasFocus())
         }
         // The Activity sets its own scroll listener on this page (a view holds only one), so the bar also follows
         // the page through the window's scroll notices: it tucks away as the page moves, not at the next key.
         val barScroll = android.view.ViewTreeObserver.OnScrollChangedListener {
-            tuckBar(scroller.scrollY > px(28) && !barHasFocus())
+            tuckBar(scroller.scrollY > px(TUCK_AFTER) && !barHasFocus())
         }
         val barFocus = android.view.ViewTreeObserver.OnGlobalFocusChangeListener { _, focused ->
             if (focused != null && barViews.any { it === focused || it.hasFocus() }) tuckBar(false)
-            else if (focused != null && scroller.scrollY > px(28)) tuckBar(true)
+            else if (focused != null && scroller.scrollY > px(TUCK_AFTER)) tuckBar(true)
         }
         root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(view: View) {
@@ -185,12 +191,13 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
             }
         })
         root.addView(artworkPlane(ARTWORK_TRANSITION_FRONT), FrameLayout.LayoutParams(-1, -1))
-        // Navigation stays legible without turning the top of every screen into a boxed toolbar.
+        // The kit's tab bar on a plain page ("Tab Bar/With Background"): a #2C2C2E band 157 points tall across the
+        // screen, the capsule on it. Over Home's picture the band is hidden and the capsule's material blurs the art.
         place(root, View(context).apply {
             tag = "cameo-tv:header-shade"
-            background = fade(intArrayOf(p.background, (p.background and 0x00FFFFFF) or 0xD9000000.toInt(), Color.TRANSPARENT))
+            background = android.graphics.drawable.ColorDrawable(TAB_BAND)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, 0, 0, 960, 92)
+        }, 0, 0, 960, TAB_BAND_HEIGHT)
         brand(root)
         // One floating glass bar holds every destination, centred as a television tab bar is.
         val tabs = destinations.filter { it.key !in setOf("trakt", "nowplaying", "quick") }
@@ -208,7 +215,8 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
         fun View.atBarTop(extra: Int = 0) { (layoutParams as FrameLayout.LayoutParams).topMargin = barTop + extra }
         place(root, View(context).apply {
             tag = "cameo-tv:navigation-bar"
-            background = shape(CameoTvKit.MATERIAL, BAR_HEIGHT / 2)
+            // The kit's material: over Home's picture it blurs what lies behind before its tint.
+            background = CameoTvBlurMaterial(CameoTvKit.MATERIAL, px(BAR_HEIGHT / 2).toFloat())
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, barStart - BAR_RIM, BAR_TOP, barWidth + BAR_RIM * 2, BAR_HEIGHT)
         root.findViewWithTag<View>("cameo-tv:navigation-bar")?.atBarTop()
@@ -246,6 +254,9 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
             settleFocus = null
             val key = navigation.entries.firstOrNull { it.value === cell }?.key ?: return
             if (!cell.isLaidOut) {
+                // A tab bar that is set aside (the Quest shows visionOS's tab bar in its place) is never laid out:
+                // waiting for it would post this again on every pass of the main thread, for as long as Cameo runs.
+                if (generateSequence(cell) { it.parent as? View }.any { it.visibility != View.VISIBLE }) return
                 cell.post { if (cell.hasFocus() || navigation.values.none(View::hasFocus) && selected() == key) followFocus(cell) }
                 return
             }
@@ -361,6 +372,19 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
         place(root, badge, 652, 522, 260, 14)
         barViews += listOfNotNull<View>(root.findViewWithTag("cameo-tv:header-shade"), root.findViewWithTag("cameo-tv:brand"),
             root.findViewWithTag("cameo-tv:navigation-bar"), focusPill, root.findViewWithTag("nav:quick")) + navigation.values
+        if (CameoSpatial.active) {
+            // On the Quest Cameo is a visionOS window: its glass and corners (the kit's window is 1280 points wide),
+            // and no tab bar inside it: visionOS's tab bar stands beside the window as an ornament.
+            val pointPixels = context.resources.displayMetrics.widthPixels / 1280f
+            val corner = CameoSpatial.WINDOW_CORNER_POINTS * pointPixels
+            // Solid: a video in the window (the mini player) lies behind it and shows through its rounded cut-out, so
+            // see-through glass let the video's square corners show around the mini player's round ones.
+            root.background = CameoSpatial.WindowGlass(corner, 1.4f * pointPixels, CameoSpatial.WINDOW_FILL)
+            CameoSpatial.roundWindow(root, corner)
+            (root as? CameoSpatial.RoundedWindowFrame)?.corner(corner)
+            barViews.forEach { it.visibility = View.GONE }
+            root.findViewWithTag<View>("cameo-tv:profile")?.visibility = View.GONE
+        }
         return ConceptShellViews(root, body, scroller, backdrop, art, badge, navigation)
     }
 
@@ -372,7 +396,11 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
     private fun brand(root: FrameLayout) {
         val group = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL; contentDescription = "Cameo"; tag = "cameo-tv:brand" }
         group.addView(CameoMotion.mark(context), LinearLayout.LayoutParams(px(30), px(30)))
-        val name = text("CAMEO", 17, p.text, 650).apply { letterSpacing = .06f; maxLines = 1 }
+        // Over Home's picture the wordmark stands on a soft shadow, as the hero's words do.
+        val name = text("CAMEO", 17, p.text, 650).apply {
+            letterSpacing = .06f; maxLines = 1
+            setShadowLayer(6f * scale, 0f, scale, HERO_TEXT_SHADOW)
+        }
         group.addView(name, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8) })
         place(root, group, CameoTvSafeArea.SIDE, BAR_TOP - 2, 160, 38)
     }
@@ -508,29 +536,44 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
             maxLines = lines
             setShadowLayer(px(6).toFloat(), 0f, px(1).toFloat(), 0x80000000.toInt())
         }
+        val vision = CameoSpatial.active
         val area = LinearLayout(context).apply {
             tag = TITLE_AREA
             clipChildren = false
             clipToPadding = false
+            if (vision) orientation = LinearLayout.VERTICAL
         }
-        area.addView(LinearLayout(context).apply {
+        // On the Quest the actions are visionOS's row of buttons, with the description and facts beneath them.
+        val actionsHost = LinearLayout(context).apply {
             tag = TITLE_ACTIONS_HOST
-            orientation = LinearLayout.VERTICAL
+            orientation = if (vision) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
             clipChildren = false
             clipToPadding = false
-        }, LinearLayout.LayoutParams(px(TITLE_BUTTON_WIDTH), -2))
+        }
+        if (vision) area.addView(actionsHost, LinearLayout.LayoutParams(-2, -2))
+        else area.addView(actionsHost, LinearLayout.LayoutParams(px(TITLE_BUTTON_WIDTH), -2))
+        val visionPoint = context.resources.displayMetrics.widthPixels / 1280f
+        fun kitText(view: TextView, points: Float, line: Float) = view.apply {
+            if (!vision) return@apply
+            // visionOS Body (17 on a 22 line) for the description, Callout (15) for the facts; no shadow on glass.
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, CameoTvTextStyle.size(points * visionPoint))
+            androidx.core.widget.TextViewCompat.setLineHeight(this, CameoTvTextStyle.size(line * visionPoint).toInt())
+            setShadowLayer(0f, 0f, 0f, 0)
+            typeface = font(400)
+        }
         val about = LinearLayout(context).apply {
             tag = "cameo-tv:title-about"
             orientation = LinearLayout.VERTICAL
             val synopsis = item.description.trim()
-            if (synopsis.isNotBlank()) addView(kit(synopsis, heroInk, 500, 4).apply {
+            if (synopsis.isNotBlank()) addView(kitText(kit(synopsis, if (vision) CameoTvKit.VISION_TEXT else heroInk, 500, if (vision) 3 else 4).apply {
                 tag = "cameo-tv:title-synopsis"
-            }, LinearLayout.LayoutParams(-1, -2))
+            }, 17f, 22f), LinearLayout.LayoutParams(-1, -2))
             val facts = listOfNotNull(item.genres.firstOrNull(), item.year, item.runtime).filter(String::isNotBlank).distinct().joinToString("  \u00b7  ")
-            if (facts.isNotBlank()) addView(kit(facts, kitQuiet, 500, 1).apply { tag = "cameo-tv:title-facts" },
+            if (facts.isNotBlank()) addView(kitText(kit(facts, if (vision) 0x99FFFFFF.toInt() else kitQuiet, 500, 1).apply { tag = "cameo-tv:title-facts" }, 15f, 20f),
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(if (synopsis.isBlank()) 0 else 9) })
         }
-        area.addView(about, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(20); topMargin = px(1) })
+        if (!vision) area.addView(about, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(20); topMargin = px(1) })
         val more = LinearLayout(context).apply {
             tag = "cameo-tv:title-more"
             orientation = LinearLayout.VERTICAL
@@ -539,14 +582,20 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
                 val styled = android.text.SpannableString("$label  $value").apply {
                     setSpan(android.text.style.ForegroundColorSpan(kitQuiet), 0, label.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
-                addView(kit("", heroInk, 500, 2).apply { text = styled },
+                addView(kitText(kit("", heroInk, 500, 2).apply { text = styled }, 15f, 20f),
                     LinearLayout.LayoutParams(-1, -2))
             }
             line(if (item.genres.size > 1) "Genres" else "Genre", item.genres.take(3).joinToString(", "))
             line("Format", format?.takeIf(String::isNotBlank) ?: if (item.type == "movie") "Movie" else "TV Show")
             line("Rating", item.rating.takeIf(String::isNotBlank)?.let { "IMDb $it" }.orEmpty())
         }
-        area.addView(more, LinearLayout.LayoutParams(px(200), -2).apply { marginStart = px(20); topMargin = px(1) })
+        if (vision) {
+            // Beneath the buttons: the description (at most 640 points wide) and, beside it, more about the title.
+            val lower = LinearLayout(context).apply { clipChildren = false; clipToPadding = false }
+            lower.addView(about, LinearLayout.LayoutParams((640f * visionPoint).roundToInt(), -2))
+            lower.addView(more, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = (48f * visionPoint).roundToInt() })
+            area.addView(lower, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (24f * visionPoint).roundToInt() })
+        } else area.addView(more, LinearLayout.LayoutParams(px(200), -2).apply { marginStart = px(20); topMargin = px(1) })
         body.addView(area, LinearLayout.LayoutParams(-1, -2).apply {
             bottomMargin = px(22)
             marginStart = px(TITLE_INSET)
@@ -581,6 +630,7 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
         // On a title's page the buttons stack in the first column of tvOS's action area, which the stage laid out.
         val page = generateSequence(body as View) { it.parent as? View }.last()
         val host = page.findViewWithTag<View>(TITLE_ACTIONS_HOST) as? LinearLayout
+        if (CameoSpatial.active && host != null) { visionTitleActions(host, primary, saved, toggleWatchlist, browseEpisodes, options); return }
         val stacked = host != null && host.orientation == LinearLayout.VERTICAL
         val row = if (stacked) requireNotNull(host).apply { removeAllViews() } else LinearLayout(context).apply {
             tag = TITLE_ACTIONS_HOST
@@ -671,6 +721,83 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
         if (!stacked) body.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(4); bottomMargin = px(15) })
     }
 
+    /**
+     * visionOS's buttons on a title page (Apple's visionOS 26 kit, Large: 52 points tall, 25 either side, Semibold 19,
+     * capsules 16 points apart): Play is the kit's Selected button (white at 96%, black type); episodes stands on the
+     * resting platter; the watchlist and more options are round 52 point platter buttons. Pointing lights a button
+     * with the kit's hover; nothing grows.
+     */
+    private fun visionTitleActions(host: LinearLayout, primary: Pair<String, () -> Unit>?, saved: Boolean,
+        toggleWatchlist: () -> Boolean, browseEpisodes: Pair<String, () -> Unit>?, options: () -> Unit) {
+        host.removeAllViews()
+        val point = context.resources.displayMetrics.widthPixels / 1280f
+        fun pt(value: Float) = (value * point).roundToInt()
+        val actions = mutableListOf<View>()
+        fun place(view: View, wide: Int) {
+            view.id = View.generateViewId()
+            view.isFocusable = true
+            view.isFocusableInTouchMode = true
+            view.defaultFocusHighlightEnabled = false
+            actions += view
+            host.addView(view, LinearLayout.LayoutParams(wide, pt(52f)).apply { if (host.childCount > 0) marginStart = pt(16f) })
+        }
+        fun capsule(key: String, label: String, selected: Boolean, run: () -> Unit) = Button(context).apply {
+            tag = "cameo-tv:title-$key"
+            text = label
+            contentDescription = label
+            isAllCaps = false
+            maxLines = 1
+            includeFontPadding = false
+            gravity = Gravity.CENTER
+            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+            typeface = font(590)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, CameoTvTextStyle.size(19f * point))
+            setPadding(pt(25f), 0, pt(25f), 0)
+            stateListAnimator = null
+            backgroundTintList = null
+            setTextColor(if (selected) 0xFF000000.toInt() else CameoTvKit.VISION_TEXT)
+            background = if (selected) android.graphics.drawable.StateListDrawable().apply {
+                fun fill(color: Int) = GradientDrawable().apply { cornerRadius = 26f * point; setColor(color) }
+                addState(intArrayOf(android.R.attr.state_pressed), fill(0xD9FFFFFF.toInt()))
+                addState(intArrayOf(android.R.attr.state_hovered), fill(0xFFFFFFFF.toInt()))
+                addState(intArrayOf(android.R.attr.state_focused), fill(0xFFFFFFFF.toInt()))
+                addState(intArrayOf(), fill(0xF5FFFFFF.toInt()))
+            } else CameoSpatial.hoverPlate(oval = false, corner = 26f * point, rest = CameoTvKit.VISION_PLATTER)
+            setOnClickListener { run() }
+        }
+        fun round(key: String, label: String, run: (TextView) -> Unit) = Button(context).apply {
+            tag = "cameo-tv:title-$key"
+            text = label
+            isAllCaps = false
+            includeFontPadding = false
+            gravity = Gravity.CENTER
+            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+            setPadding(0, 0, 0, 0)
+            typeface = font(590)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, CameoTvTextStyle.size(22f * point))
+            setTextColor(CameoTvKit.VISION_TEXT)
+            stateListAnimator = null
+            backgroundTintList = null
+            background = CameoSpatial.hoverPlate(oval = true, rest = CameoTvKit.VISION_PLATTER)
+            setOnClickListener { run(this) }
+        }
+        primary?.let { (label, run) -> place(capsule("primary", label, selected = true, run = run), -2) }
+        browseEpisodes?.let { (label, run) -> place(capsule("episodes", label, selected = false, run = run), -2) }
+        fun TextView.paintWatchlist(isSaved: Boolean) {
+            text = if (isSaved) "\u2713" else "+"
+            contentDescription = if (isSaved) "Remove from local watchlist" else "Add to local watchlist"
+            isSelected = isSaved
+        }
+        val watchlist = round("watchlist", "+") { it.paintWatchlist(toggleWatchlist()) }
+        watchlist.paintWatchlist(saved)
+        place(watchlist, pt(52f))
+        place(round("options", "\u2026") { options() }.apply { contentDescription = "More options" }, pt(52f))
+        actions.forEachIndexed { index, action ->
+            action.nextFocusLeftId = actions.getOrNull(index - 1)?.id ?: action.id
+            action.nextFocusRightId = actions.getOrNull(index + 1)?.id ?: action.id
+        }
+    }
+
     /** Builds rows below the first screen a frame after the rest (set by the Activity for Home's first showing). */
     var deferBelowFold = false
 
@@ -688,12 +815,14 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
         // A fresh Home must show complete discovery art, rather than implying a shelf
         // below the screen edge. Up Next gets its own deliberate taller stage.
         val compactHero = upNextCount == 0
-        val sectionY = if (compactHero) 244 else if (slate) 336 else 352
-        val discoveryY = if (upNextCount == 0) sectionY else sectionY + UP_NEXT_ROW
+        // The Apple TV app's Home (the kit's "Sidebar with Up Next Videos"), on every theme: the first row's header
+        // row starts 724 points down (its title at 738), its 320 x 180 lockups at 801. A fresh Home, with nothing
+        // up next, shows Discover there as lockups; otherwise Discover's posters follow below the first screen.
+        val sectionY = HOME_ROW
+        val discoveryY = sectionY + UP_NEXT_ROW
         val posterY = discoveryY + 32
-        // Kept at this height so a fresh Home shows its whole Discover row on the first screen.
         val posterHeight = 252
-        val canvasHeight = posterY + posterHeight + 52
+        val canvasHeight = if (compactHero) sectionY + 32 + UP_NEXT_PICTURE + UP_NEXT_CAPTION + 52 else posterY + posterHeight + 52
         val canvas = FrameLayout(context).apply {
             tag = "cameo-tv:home:${theme.id}"
             clipChildren = false
@@ -705,14 +834,21 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
         val initialAnime = if (data.movies.isEmpty() && data.shows.isEmpty()) data.anime.firstOrNull() else null
         val featured = data.movies.firstOrNull() ?: data.shows.firstOrNull() ?: initialAnime?.let(::animeMedia)
             ?: MediaItemData("", "movie", "Find your next story")
-        heroBackdrop.visibility = if (glass) View.VISIBLE else View.GONE
-        if (glass) {
-            heroBackdrop.layoutParams = heroBackdrop.layoutParams.apply { height = px(if (compactHero) 284 else 356) }
-            callbacks.loadImage(backdropArt, featured.background.ifBlank { featured.poster })
+        // The featured picture fills the screen behind the tab bar; its lower part is the kit's blurred, darkened
+        // feather. Nothing else shades it.
+        heroBackdrop.visibility = View.VISIBLE
+        // It runs a little past the screen's foot, so the page settling a few pixels onto a grown Up Next card never
+        // uncovers the gray beneath it.
+        heroBackdrop.layoutParams = heroBackdrop.layoutParams.apply {
+            height = ((heroBackdrop.parent as? View)?.height?.takeIf { it > 0 } ?: context.resources.displayMetrics.heightPixels) + px(HOME_BLEED)
         }
+        for (shade in listOf("cameo-tv:backdrop-side-shade", "cameo-tv:backdrop-floor-shade"))
+            heroBackdrop.findViewWithTag<View>(shade)?.visibility = View.GONE
+        // The kit's Home has no shade under the tab bar: its capsule's material carries it over the picture.
+        (heroBackdrop.parent as? ViewGroup)?.findViewWithTag<View>("cameo-tv:header-shade")?.visibility = View.INVISIBLE
+        callbacks.loadImage(backdropArt, featured.background.ifBlank { featured.poster })
         val initial = if (initialAnime != null) HomePreview(featured, {
-            val source = if (glass) backdropArt else (canvas.findViewWithTag<FrameLayout>("cameo-tv:hero-art")?.getChildAt(0) as? ImageView) ?: backdropArt
-            callbacks.openAnimeArtwork?.invoke(initialAnime, source) ?: callbacks.browse("anime")
+            callbacks.openAnimeArtwork?.invoke(initialAnime, backdropArt) ?: callbacks.browse("anime")
         }, null) else if (featured.imdbId.isBlank()) HomePreview(featured, { callbacks.browse("movie") }, null, "Browse movies") else null
         val preview = feature(canvas, featured, backdropArt, data, callbacks, save, compactHero, initial)
         val left = CameoTvSafeArea.SIDE
@@ -750,14 +886,30 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
                     }) { callbacks.resume(saved) }.also { callbacks.bindContinue(it, saved) }
                 } + nextCards + savedCards)
         }
-        heading(canvas, "Discover", left, discoveryY - 6, width)
         val discovery = (data.movies.ifEmpty { data.shows }).distinctBy { it.type to it.imdbId.ifBlank { it.title } }.take(20)
-        horizontal(canvas, DISCOVER_SHELF, left, posterY, width, posterHeight, 5, GUTTER,
-            discovery.map { item -> detailCard(item, "discover", callbacks) { art ->
-                preview(HomePreview(item, { openArtwork(item, art, callbacks) }, { save(item) }))
-            } } + listOfNotNull(discovery.takeIf { it.isNotEmpty() }?.let {
-                seeAllTile("discover", "Discover") { callbacks.browse(if (data.movies.isNotEmpty()) "movie" else "series") }
-            }))
+        val seeAll = listOfNotNull(discovery.takeIf { it.isNotEmpty() }?.let {
+            seeAllTile("discover", "Discover") { callbacks.browse(if (data.movies.isNotEmpty()) "movie" else "series") }
+        })
+        if (compactHero) {
+            // Nothing up next: Discover takes the Up Next row's place, as the kit's lockups.
+            heading(canvas, "Discover", left, sectionY - 6, width)
+            horizontal(canvas, DISCOVER_SHELF, left, sectionY + 32, width, UP_NEXT_PICTURE + UP_NEXT_CAPTION, 5, GUTTER,
+                discovery.map { item ->
+                    card(item, false, null, callbacks, "tv:home:discover:${item.type}:${item.imdbId}",
+                        onPreview = { art -> preview(HomePreview(item, { openArtwork(item, art, callbacks) }, { save(item) })) }) { art ->
+                        openArtwork(item, art, callbacks)
+                    }.apply {
+                        tag = "cameo-tv:poster:${item.type}:${item.imdbId.ifBlank { item.title }}"
+                        callbacks.bindMediaOptions?.invoke(this, item, findViewWithTag("cameo-tv:card-art"))
+                    }
+                } + seeAll)
+        } else {
+            heading(canvas, "Discover", left, discoveryY - 6, width)
+            horizontal(canvas, DISCOVER_SHELF, left, posterY, width, posterHeight, 5, GUTTER,
+                discovery.map { item -> detailCard(item, "discover", callbacks) { art ->
+                    preview(HomePreview(item, { openArtwork(item, art, callbacks) }, { save(item) }))
+                } } + seeAll)
+        }
         place(canvas, text("Made by Mark Mateo", 11, p.muted).apply {
             tag = "cameo-tv:home-credit"
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
@@ -826,40 +978,19 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
 
     private fun feature(canvas: FrameLayout, item: MediaItemData, backdrop: ImageView, data: ConceptHomeData, callbacks: ConceptHomeCallbacks,
         save: (MediaItemData) -> Unit, compactHero: Boolean, initial: HomePreview? = null): (HomePreview) -> Unit {
-        val art = if (glass) backdrop else ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        val art = backdrop
         materialScene = CameoTvGlassScene.find(canvas) ?: materialScene
         materialScene?.setArtwork(art)
         var current = initial ?: HomePreview(item, { openArtwork(item, art, callbacks) }, { save(item) })
         art.setTag(R.id.cameo_artwork_origin, artworkKey("featured", item))
-        val compact = slate || aurora
-        if (!glass) {
-            val artX = if (pearl) 440 else if (compact) CameoTvSafeArea.SIDE else 0
-            val artY = if (pearl || compact) if (compactHero) 68 else 76 else 0
-            val artWidth = if (pearl) 520 else if (compact) 524 else 960
-            val artHeight = if (pearl || compact) if (compactHero) 164 else 244 else if (compactHero) 284 else 356
-            val frame = FrameLayout(context).apply {
-                tag = "cameo-tv:hero-art"
-                background = shape(p.panel, if (compact) 12 else 0)
-                clipToOutline = compact
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }
-            callbacks.loadImage(art, item.background.ifBlank { item.poster })
-            frame.addView(art, FrameLayout.LayoutParams(-1, -1))
-            if (!pearl && !aurora) {
-                frame.addView(View(context).apply {
-                    background = fade(intArrayOf(if (slate) 0xDD101D1A.toInt() else p.background, Color.TRANSPARENT), GradientDrawable.Orientation.LEFT_RIGHT)
-                }, FrameLayout.LayoutParams(-1, -1))
-                frame.addView(View(context).apply {
-                    background = fade(intArrayOf(Color.TRANSPARENT, if (slate) 0x80101D1A.toInt() else p.background))
-                }, FrameLayout.LayoutParams(-1, -1))
-            }
-            place(canvas, frame, artX, artY, artWidth, artHeight)
-        }
-        val copyX = if (aurora) 600 else if (slate) 60 else CameoTvSafeArea.SIDE
-        val copyWidth = when { pearl -> 350; aurora -> 320; slate -> 440; cinema -> 500; else -> 492 }
-        val titleY = when { compactHero -> 72; slate -> 126; aurora -> 84; else -> 104 }
-        val titleSize = if (design.serifTitle) 46 else if (aurora) 34 else 42
-        val titleView = text(item.title, titleSize, weight = if (design.serifTitle) 400 else 700, serif = design.serifTitle).apply {
+        // Over the picture, low on the left: the kit's title-area logo (550 x 165 points at x=90), a line of facts
+        // (Medium 29, white at 50%) and its 384 x 84 buttons side by side, all clear of the Up Next row.
+        val copyX = HERO_X
+        val copyWidth = HERO_LOGO_WIDTH
+        val titleY = HERO_LOGO_Y
+        val titleSize = 28
+        val titleView = text(item.title, titleSize, weight = 700).apply {
+            setShadowLayer(6f * scale, 0f, scale, HERO_TEXT_SHADOW)
             tag = "cameo-tv:hero-title"
             gravity = Gravity.BOTTOM
             maxLines = 2
@@ -867,32 +998,47 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
         }
         // tvOS shows the title's logo artwork; the name in type stands in when the catalog has none.
         val titleBox = CameoTvTitleLogo(context, titleView).apply { tag = "cameo-tv:hero-title-box" }
-        place(canvas, titleBox, copyX, titleY, copyWidth, if (compactHero) 64 else if (slate) 80 else 92)
+        place(canvas, titleBox, copyX, titleY, copyWidth, HERO_LOGO_HEIGHT)
         titleBox.show(item.title, item.imdbId, callbacks.loadImage)
-        val metadataY = if (compactHero) 144 else titleY + if (slate) 88 else 100
-        fun metadata(value: MediaItemData) = listOf(value.year, value.genres.firstOrNull().orEmpty(), value.runtime).filter(String::isNotBlank).joinToString("  ·  ")
-        val metadataView = text(metadata(item), 13, if (slate) 0xFFE2E9E2.toInt() else p.muted).apply {
+        val metadataY = HERO_FACTS_Y
+        fun metadata(value: MediaItemData) = listOf(value.genres.firstOrNull().orEmpty(), value.year, value.runtime).filter(String::isNotBlank).joinToString("  ·  ")
+        // Over the picture the kit's half-white line disappears into bright artwork: it is drawn nearly white on a
+        // soft shadow, as the Apple TV app sets the facts under a featured title.
+        val metadataView = text(metadata(item), 14, HERO_FACTS).apply {
             tag = "cameo-tv:hero-metadata"
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, CameoTvTextStyle.size(14.5f * scale))
+            setShadowLayer(6f * scale, 0f, scale, HERO_TEXT_SHADOW)
             maxLines = 1
         }
-        place(canvas, metadataView, copyX, metadataY, copyWidth, 20)
-        val descriptionView = if (!compactHero && !slate) text(item.description, 13, p.muted).apply {
-                tag = "cameo-tv:hero-description"
-                maxLines = 2
-                setLineSpacing(px(3).toFloat(), 1f)
-                visibility = if (item.description.isBlank()) View.INVISIBLE else View.VISIBLE
-            }.also { place(canvas, it, copyX, metadataY + 28, copyWidth, 40) } else null
-        val buttonY = if (compactHero) 184 else if (slate) 264 else if (aurora) 280 else 284
-        val primaryWidth = if (aurora) 144 else 152
+        place(canvas, metadataView, copyX, metadataY, 600, 18)
+        // The kit's Home carries no description over the picture.
+        val descriptionView: TextView? = null
+        val buttonY = HERO_BUTTON_Y
+        val primaryWidth = HERO_BUTTON_WIDTH
         val explore = action(current.action, true) { current.open() }.apply {
             tag = "cameo-tv:hero:explore"
         }
-        place(canvas, explore, copyX, buttonY, primaryWidth, 40)
+        place(canvas, explore, copyX, buttonY, primaryWidth, HERO_BUTTON_HEIGHT)
         val library = action("+ Library", false) { current.save?.invoke() }.apply {
             tag = "cameo-tv:hero:save"
             visibility = if (current.save != null) View.VISIBLE else View.INVISIBLE
         }
-        place(canvas, library, copyX + primaryWidth + 12, buttonY, if (aurora) 144 else 132, 40)
+        if (CameoSpatial.active) {
+            // visionOS's Large buttons (the visionOS 26 kit): the hero's action as the Selected capsule (white, black
+            // Semibold 19, 52 points tall, 25 either side) and saving as a round 52 point platter button with a plus,
+            // 16 points apart. The capsule fits its words.
+            val point = context.resources.displayMetrics.widthPixels / 1280f
+            val unit = 960f / 1280f
+            fun units(points: Float) = (points * unit).roundToInt()
+            visionHeroButton(explore, primary = true)
+            visionHeroButton(library, primary = false)
+            library.text = "+"
+            library.contentDescription = "Add to Library"
+            val words = explore.paint.measureText(explore.text.toString()) / point
+            canvas.removeView(explore)
+            place(canvas, explore, copyX, buttonY, units(words + 50f), units(52f))
+            place(canvas, library, copyX + units(words + 50f + 16f), buttonY, units(52f), units(52f))
+        } else place(canvas, library, copyX + primaryWidth + HERO_BUTTON_GAP, buttonY, HERO_BUTTON_WIDTH, HERO_BUTTON_HEIGHT)
         // These are the kit's product buttons: a plain white plate under focus, with no glass lens laid over it.
         // Reaching the feature's buttons returns the page to its top, so the title and artwork above them show again.
         val drift = CameoTvHeroDrift(art)
@@ -914,13 +1060,18 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
                 if (focused) trailer?.arm(current.item) else trailer?.cancel()
             }
         }
-        val follow = heroFollower(canvas, art, callbacks) { next ->
+        val follow = heroFollower(canvas, art, callbacks, choose = { current = it }) { next ->
             current = next
             titleBox.show(next.item.title, next.item.imdbId, callbacks.loadImage)
             metadataView.text = metadata(next.item)
             descriptionView?.text = next.item.description
             descriptionView?.visibility = if (next.item.description.isBlank()) View.INVISIBLE else View.VISIBLE
             explore.text = next.action
+            if (CameoSpatial.active) {
+                val point = context.resources.displayMetrics.widthPixels / 1280f
+                val wide = ((explore.paint.measureText(next.action) / point + 50f) * point).roundToInt()
+                explore.layoutParams = explore.layoutParams.apply { width = wide }
+            }
             library.visibility = if (next.save != null) View.VISIBLE else View.INVISIBLE
             // The title box fades its own logo or name.
             listOfNotNull(metadataView, descriptionView).forEach { label ->
@@ -937,17 +1088,13 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
             var index = 0
             val dots = CameoTvPageDots(context, featured.size).apply {
                 tag = "cameo-tv:hero-dots"
-                background = shape(CameoTvKit.MATERIAL, CameoTvPageDots.HEIGHT / 2 + 1)
+                // visionOS's page control is the dots alone over the picture; tvOS sets them in a dark capsule.
+                if (!CameoSpatial.active) background = CameoTvBlurMaterial(CameoTvKit.MATERIAL, px(CameoTvPageDots.HEIGHT / 2 + 1).toFloat())
             }
             // tvOS sets the dots at the foot of the featured picture, centred.
             val dotsWidth = CameoTvPageDots.width(featured.size)
-            val (dotsX, dotsY) = if (glass) (480 - dotsWidth / 2) to ((if (compactHero) 284 else 356) - 26) else {
-                val artX = if (pearl) 440 else if (compact) CameoTvSafeArea.SIDE else 0
-                val artY = if (pearl || compact) if (compactHero) 68 else 76 else 0
-                val artWidth = if (pearl) 520 else if (compact) 524 else 960
-                val artHeight = if (pearl || compact) if (compactHero) 164 else 244 else if (compactHero) 284 else 356
-                (artX + artWidth / 2 - dotsWidth / 2) to (artY + artHeight - 24)
-            }
+            // Centred over the picture, just above the Up Next row.
+            val (dotsX, dotsY) = (480 - dotsWidth / 2) to HERO_DOTS_Y
             place(canvas, dots, dotsX, dotsY, dotsWidth, CameoTvPageDots.HEIGHT)
             fun turn(to: Int) {
                 index = (to + featured.size) % featured.size
@@ -998,12 +1145,16 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
                 }
             }
         }
-        if (cinema || slate) sideShelf(canvas, item, data, callbacks, compactHero, follow, save)
         return follow
     }
 
+    /**
+     * Moves the hero to [next]: [choose] at once (what Select acts on), the picture as soon as it has arrived, and
+     * [updateCopy] (the words over the picture) together with the picture, as the Apple TV app changes them as one.
+     * A picture slow to arrive holds the words back for [COPY_WAITS_MS] at most.
+     */
     private fun heroFollower(canvas: FrameLayout, art: ImageView, callbacks: ConceptHomeCallbacks,
-        updateCopy: (HomePreview) -> Unit): (HomePreview) -> Unit {
+        choose: (HomePreview) -> Unit = {}, updateCopy: (HomePreview) -> Unit): (HomePreview) -> Unit {
         var task: Runnable? = null
         var incoming: ImageView? = null
         var readyListener: android.view.ViewTreeObserver.OnPreDrawListener? = null
@@ -1043,11 +1194,13 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
             task?.let(canvas::removeCallbacks)
             task = Runnable {
                 if (canvas.parent == null) return@Runnable
-                updateCopy(next)
+                choose(next)
                 val key = artworkKey("featured", next.item)
                 revision++
                 val expected = revision
                 clearIncoming()
+                var copied = false
+                fun copy() { if (!copied && expected == revision) { copied = true; updateCopy(next) } }
                 val address = next.item.background.ifBlank { next.item.poster }
                 art.setTag(R.id.cameo_artwork_request, address)
                 if (key != displayed || art.drawable == null) {
@@ -1060,6 +1213,8 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
                             if (expected != revision || image.drawable == null) return
                             readyListener?.let { if (image.viewTreeObserver.isAlive) image.viewTreeObserver.removeOnPreDrawListener(it) }
                             readyListener = null
+                            // The words change with the picture.
+                            copy()
                             val finish = Runnable {
                                 if (expected == revision && incoming === image) {
                                     val drawable = image.drawable
@@ -1074,14 +1229,15 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
                                 image.animate().alpha(1f).setDuration(190L).withEndAction(finish).start()
                             else finish.run()
                         }
+                        canvas.postDelayed({ copy() }, COPY_WAITS_MS)
                         callbacks.loadImage(image, address)
                         if (image.drawable != null) present()
                         else {
                             readyListener = android.view.ViewTreeObserver.OnPreDrawListener { present(); true }
                             image.viewTreeObserver.addOnPreDrawListener(readyListener)
                         }
-                    }
-                }
+                    } else copy()
+                } else copy()
             // The backdrop and its text follow once the focused poster's light has crossed it: that update costs
             // 5-13 ms on the TV's main thread and made the sweep skip a frame. Tapping along a row fetches nothing.
             }.also { canvas.postDelayed(it, CameoTvPosterDepth.settledAfterFocusMillis(context)) }
@@ -1125,15 +1281,21 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
     private fun action(value: String, primary: Boolean, run: () -> Unit): TextView {
         // The kit's product-page button: its material with 12 point corners and 31 point Bold type; under focus
         // white at 90% with black type, a little larger, on a shadow and with no ring.
-        val radius = 6
+        val radius = if (CameoSpatial.active) VISION_CARD_RADIUS else 6
         return text(value, 15, CameoTvKit.TEXT, 700).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_PX, CameoTvTextStyle.size(15.5f * scale))
             gravity = Gravity.CENTER
             maxLines = 1
-            background = shape(CameoTvKit.MATERIAL, radius)
+            // At rest the kit's material, blurring the picture behind it; under focus white at 90% over the same blur.
+            // In the Quest's visionOS window: visionOS's large button, a capsule on its platter, lighter under the pointer.
+            val vision = CameoSpatial.active
+            val corner = if (vision) 999f else px(radius).toFloat()
+            val resting = CameoTvBlurMaterial(if (vision) CameoTvKit.VISION_PLATTER else CameoTvKit.MATERIAL, corner)
+            val lit = CameoTvBlurMaterial(CameoTvKit.PLATE, corner)
+            background = resting
             focus(this, radius)
             setOnFocusChangeListener { view, focused ->
-                background = shape(if (focused) CameoTvKit.PLATE else CameoTvKit.MATERIAL, radius)
+                background = if (focused) lit else resting
                 setTextColor(if (focused) CameoTvKit.INK else CameoTvKit.TEXT)
                 foreground = null
                 val zoom = if (focused) 405f / 384f else 1f
@@ -1146,12 +1308,35 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
         }
     }
 
+    /** A Home hero button in visionOS's look: Selected white capsule, or a round platter button; no growth. */
+    private fun visionHeroButton(button: TextView, primary: Boolean) {
+        val point = context.resources.displayMetrics.widthPixels / 1280f
+        button.typeface = font(590)
+        button.setTextSize(TypedValue.COMPLEX_UNIT_PX, CameoTvTextStyle.size((if (primary) 19f else 24f) * point))
+        button.setShadowLayer(0f, 0f, 0f, 0)
+        button.setTextColor(if (primary) 0xFF000000.toInt() else CameoTvKit.VISION_TEXT)
+        button.foreground = null
+        button.background = if (primary) android.graphics.drawable.StateListDrawable().apply {
+            fun fill(color: Int) = GradientDrawable().apply { cornerRadius = 26f * point; setColor(color) }
+            addState(intArrayOf(android.R.attr.state_pressed), fill(0xD9FFFFFF.toInt()))
+            addState(intArrayOf(android.R.attr.state_hovered), fill(0xFFFFFFFF.toInt()))
+            addState(intArrayOf(android.R.attr.state_focused), fill(0xFFFFFFFF.toInt()))
+            addState(intArrayOf(), fill(0xF5FFFFFF.toInt()))
+        } else CameoSpatial.hoverPlate(oval = true, rest = CameoTvKit.VISION_PLATTER)
+        // No tvOS plate, ink or growth under focus: the drawable's own states light it (the hero adds its drift and
+        // trailer to this listener afterwards).
+        button.setOnFocusChangeListener { view, _ ->
+            view.animate().cancel()
+            view.scaleX = 1f; view.scaleY = 1f; view.translationZ = 0f
+        }
+    }
+
     /**
      * The kit's section header, whose row begins at [y]: a 76 point row with the title (38 point Bold on a 46 point
      * line, white) 14 points down. The lockups begin where the row ends, 38 units below [y].
      */
     private fun heading(canvas: FrameLayout, title: String, x: Int, y: Int, width: Int) {
-        place(canvas, text(title, 19, CameoTvKit.TEXT, weight = 700).apply {
+        place(canvas, text(title, 19, if (CameoSpatial.active) CameoTvKit.VISION_TEXT else CameoTvKit.TEXT_SECONDARY, weight = 700).apply {
             tag = "cameo-tv:section:$title"
             maxLines = 1
             gravity = Gravity.CENTER_VERTICAL
@@ -1272,7 +1457,7 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
         run: (ImageView) -> Unit,
     ): View {
         // A lockup's picture has 12 point corners in the kit.
-        val radius = 6
+        val radius = if (CameoSpatial.active) VISION_CARD_RADIUS else 6
         val art = CameoTvArtworkImage(context).apply {
             tag = "cameo-tv:card-art"
             setTag(R.id.cameo_artwork_origin, artworkOrigin ?: saved?.let { "tv:home:continue:${it.key.hashCode()}" })
@@ -1318,7 +1503,8 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
             bottomMargin = px(if (poster) 26 else UP_NEXT_CAPTION)
             leftMargin = rankInset
         })
-        val depth = CameoTvPosterDepth(artwork, radius, focusSurface, growth = FOCUS_GROWTH)
+        // visionOS's pictures do not grow when pointed at: they catch the light where they stand.
+        val depth = CameoTvPosterDepth(artwork, radius, focusSurface, growth = if (CameoSpatial.active) 0 else FOCUS_GROWTH)
         // Animate the image inside the stable remote target. Scaling the outer tile
         // made its outline extend beyond the rectangle revealed by the scroller.
         tile.setOnFocusChangeListener { _, focused ->
@@ -1432,10 +1618,40 @@ internal class CameoTvRenderer(private val context: Context, private val theme: 
         const val GUTTER = 20
         /** How much wider a focused picture grows (50 points in the kit). */
         const val FOCUS_GROWTH = 25
+        /** A picture's corners on the Quest: visionOS rounds its lockups far more than tvOS (24 points in a 1920 screen). */
+        const val VISION_CARD_RADIUS = 12
         /** The Up Next lockup: its 16:9 picture (five to a row), the caption under it, and one whole row with its header. */
         const val UP_NEXT_PICTURE = 90
         const val UP_NEXT_CAPTION = 36
         const val UP_NEXT_ROW = 185
+        /**
+         * The Apple TV Home in Cameo's units (kit points / 2): the first row's header row at 724 points (its lockups at
+         * 801); over the picture the logo (550 x 165) at x=90, 350 down; the facts line at 540; the buttons (384 x 84,
+         * 18 apart) at 600; the page dots at 692, centred.
+         */
+        const val HOME_ROW = 368
+        /** The longest the hero's words wait for their picture before changing on their own. */
+        const val COPY_WAITS_MS = 600L
+        /** The kit's tab bar band on plain pages: #2C2C2E, 157 points (79 units) tall. */
+        const val TAB_BAND = 0xFF2C2C2E.toInt()
+        const val TAB_BAND_HEIGHT = 79
+        /** The page may settle this far (8 points) before the tab bar tucks away, as tvOS hides it once you browse down. */
+        const val TUCK_AFTER = 4
+        /** How far Home's picture runs past the screen's foot (80 points). */
+        const val HOME_BLEED = 40
+        const val HERO_X = 45
+        const val HERO_LOGO_WIDTH = 275
+        const val HERO_LOGO_HEIGHT = 83
+        const val HERO_LOGO_Y = 175
+        const val HERO_FACTS_Y = 270
+        const val HERO_BUTTON_Y = 300
+        const val HERO_BUTTON_WIDTH = 192
+        const val HERO_BUTTON_HEIGHT = 42
+        const val HERO_BUTTON_GAP = 9
+        const val HERO_DOTS_Y = 346
+        /** The facts line over the picture: white at 85% on a soft black shadow (50%, 12 points, 2 down). */
+        const val HERO_FACTS = 0xD9FFFFFF.toInt()
+        const val HERO_TEXT_SHADOW = 0x80000000.toInt()
         const val CONTINUE_SHELF = "cameo-tv:shelf:continue"
         const val DISCOVER_SHELF = "cameo-tv:shelf:discover"
         const val MOVIES_SHELF = "cameo-tv:shelf:movies"

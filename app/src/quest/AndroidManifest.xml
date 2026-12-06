@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Meta Quest build: Cameo's window in the room (Spatial SDK). The Quest opens CameoQuestActivity; Cameo's own
+     launcher entries are taken off, and Cameo itself runs inside the window as a panel. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    xmlns:horizonos="http://schemas.horizonos/sdk">
+
+    <uses-feature android:name="android.hardware.vr.headtracking" android:required="true" />
+    <horizonos:uses-horizonos-sdk horizonos:minSdkVersion="69" horizonos:targetSdkVersion="69" />
+    <uses-feature android:name="oculus.software.handtracking" android:required="false" />
+    <uses-permission android:name="com.oculus.permission.HAND_TRACKING" />
+    <uses-feature android:name="com.oculus.feature.PASSTHROUGH" android:required="false" />
+    <uses-feature android:name="com.oculus.feature.VIRTUAL_KEYBOARD" android:required="false" />
+    <uses-feature android:name="oculus.software.overlay_keyboard" android:required="false" />
+    <uses-feature android:name="com.oculus.feature.RENDER_MODEL" android:required="false" />
+    <uses-permission android:name="com.oculus.permission.RENDER_MODEL" />
+    <uses-feature android:glEsVersion="0x00030001" />
+
+    <!-- The Quest 3 lets an app with a large heap hold 512 MB (256 otherwise): Cameo spends the difference on reading
+         further ahead in a film, so a dip in the Wi-Fi does not pause it (CameoDevicePower.media3BufferBytes). -->
+    <!-- The library's icon by Meta's rules: a solid square with square corners (Meta rounds it and adds its own depth);
+         Cameo's rounded icon stays inside the app. Drawn by CameoLogoRenderTest. -->
+    <application android:largeHeap="true" android:icon="@drawable/cameo_quest_icon" tools:replace="android:icon">
+        <meta-data android:name="com.oculus.supportedDevices" android:value="quest2|questpro|quest3|quest3s" />
+        <meta-data android:name="com.oculus.handtracking.version" android:value="V2.0" />
+        <meta-data android:name="com.oculus.vr.focusaware" android:value="true" />
+        <uses-native-library android:name="libossdk.oculus.so" android:required="true" />
+
+        <activity android:name=".CameoQuestActivity"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
+            android:launchMode="singleTask"
+            android:exported="true"
+            android:configChanges="screenSize|screenLayout|orientation|keyboardHidden|keyboard|navigation|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="com.oculus.intent.category.VR" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Cameo runs inside the window's panel, on the panel's own display: Android lets an activity start there only
+             when it allows itself to be embedded (Meta's panel activities all do). The player opens from the window too. -->
+        <activity android:name=".MainActivity" android:allowEmbedded="true" android:resizeableActivity="true"
+            android:theme="@style/CameoQuestWindow" tools:node="merge">
+            <intent-filter tools:node="removeAll" />
+        </activity>
+        <activity android:name=".PlayerActivity" android:allowEmbedded="true" android:theme="@style/CameoQuestWindow" tools:node="merge" />
+        <activity-alias android:name=".CameoArc" tools:node="merge"><intent-filter tools:node="removeAll" /></activity-alias>
+        <activity-alias android:name=".CameoAperture" tools:node="merge"><intent-filter tools:node="removeAll" /></activity-alias>
+        <activity-alias android:name=".CameoEclipse" tools:node="merge"><intent-filter tools:node="removeAll" /></activity-alias>
+        <activity-alias android:name=".CameoFrame" tools:node="merge"><intent-filter tools:node="removeAll" /></activity-alias>
+        <activity-alias android:name=".CameoMonogram" tools:node="merge"><intent-filter tools:node="removeAll" /></activity-alias>
+    </application>
+</manifest>

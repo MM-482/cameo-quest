@@ -5,6 +5,11 @@
     <uses-permission android:name="com.android.providers.tv.permission.WRITE_EPG_DATA" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- A TV without Android's document picker: Cameo's own picker reads the TV's storage and USB drives.
+         All-files access is asked for only from that picker, on the TV's own settings screen. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <!-- Search's microphone key opens the TV's own voice input, which needs to be visible to Cameo. -->
@@ -56,5 +61,12 @@
         <activity-alias android:name=".CameoMonogram" android:targetActivity=".MainActivity" android:enabled="false" android:exported="true" android:icon="@drawable/cameo_arc">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /><category android:name="android.intent.category.LEANBACK_LAUNCHER" /></intent-filter>
         </activity-alias>
+        <!-- The TV's storage as documents for Cameo's own picker (TVs ship without Android's). Only the system's
+             document service and Cameo reach it; it offers no roots to other apps' pickers. -->
+        <provider android:name=".CameoStorageProvider" android:authorities="dev.pov.tv.storage"
+            android:exported="true" android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter><action android:name="android.content.action.DOCUMENTS_PROVIDER" /></intent-filter>
+        </provider>
     </application>
 </manifest>

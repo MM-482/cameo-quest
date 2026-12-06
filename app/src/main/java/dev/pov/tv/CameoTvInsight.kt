@@ -123,7 +123,9 @@ internal class CameoTvInsight(private val root: FrameLayout) {
             }, LinearLayout.LayoutParams(px(76f), -2).apply { topMargin = px(7f) })
             faces.addView(column, LinearLayout.LayoutParams(-2, -2).apply { if (index > 0) marginStart = px(8f) })
         }
-        panel.addView(faces)
+        // The row's own width: a vertical LinearLayout's default for a child is its own width, which in this card
+        // is the footnote's, and that squeezed everyone after the first face into a sliver (seen 2026-12-06).
+        panel.addView(faces, LinearLayout.LayoutParams(-2, -2))
         if (footnote != null) panel.addView(text(footnote, 11.5f, 0xD9FFFFFF.toInt(), 500).apply {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(8f) })
@@ -151,6 +153,7 @@ internal class CameoTvInsight(private val root: FrameLayout) {
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                     val sample = Integer.highestOneBit((minOf(bounds.outWidth, bounds.outHeight) / 128).coerceAtLeast(1))
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                        ?.let(CameoPortraitCrop::square)
                 } finally { connection.disconnect() }
             }.getOrNull() ?: return@submit
             portraits.put(address, picture)

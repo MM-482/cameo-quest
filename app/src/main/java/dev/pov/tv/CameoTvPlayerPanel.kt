@@ -29,6 +29,14 @@ internal class CameoTvPlayerPanel(private val root: FrameLayout, private val doc
     private val context = root.context
     private val scale = context.resources.displayMetrics.widthPixels / 960f
     fun px(value: Float) = (value * scale).roundToInt()
+    /**
+     * On the Quest the panel is visionOS's: a pane of the window's glass with 40 point corners, as wide as the film's
+     * control bar and centred just above it, its heading Semibold 20, its buttons visionOS's capsules (Play the white
+     * Selected one), lit by the pointer and never growing, and its stills rounded 16 points.
+     */
+    private val vision = CameoSpatial.active
+    private val point = context.resources.displayMetrics.widthPixels / 1280f
+    private fun pt(value: Float) = (value * point).roundToInt()
     private val main = Handler(Looper.getMainLooper())
     private var revision = 0
 
@@ -44,16 +52,20 @@ internal class CameoTvPlayerPanel(private val root: FrameLayout, private val doc
         clipChildren = false
         clipToPadding = false
     }
-    private val title = text("", 15f, 0xD9FFFFFF.toInt(), 700)
+    private val title = text("", 15f, if (vision) CameoTvKit.VISION_TEXT else 0xD9FFFFFF.toInt(), if (vision) 590 else 700)
     private val sheet = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         tag = "cameo-tv:player-panel"
         // The kit's panel: its material, with 24 point corners.
-        background = GradientDrawable().apply { setColor(CameoTvKit.MATERIAL); cornerRadius = px(12f).toFloat() }
-        setPadding(px(24f), px(16f), px(24f), px(16f))
+        background = if (vision) CameoSpatial.WindowGlass(40f * point, 1.4f * point)
+            else GradientDrawable().apply { setColor(CameoTvKit.MATERIAL); cornerRadius = px(12f).toFloat() }
+        if (vision) setPadding(pt(28f), pt(22f), pt(28f), pt(24f)) else setPadding(px(24f), px(16f), px(24f), px(16f))
         clipChildren = false
         clipToPadding = false
-        addView(title, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(10f) })
+        // On the Quest what reaches the pane's edge is cut by its rounded outline (the glass gives it), so a row of
+        // episodes runs right to the glass edge.
+        if (vision) clipToOutline = true
+        addView(title, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = if (vision) pt(14f) else px(10f) })
         addView(content, LinearLayout.LayoutParams(-1, -2))
     }
 
@@ -75,9 +87,8 @@ internal class CameoTvPlayerPanel(private val root: FrameLayout, private val doc
         title.visibility = if (label.isBlank()) View.GONE else View.VISIBLE
         content.removeAllViews()
         if (sheet.parent == null) {
-            root.addView(sheet, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
-                leftMargin = px(40f); rightMargin = px(40f)
-            })
+            root.addView(sheet, if (vision) FrameLayout.LayoutParams(pt(1008f), -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+                else FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { leftMargin = px(40f); rightMargin = px(40f) })
             sheet.alpha = 0f
             sheet.translationY = px(12f).toFloat()
             if (CameoTvGlassPreferences.motionEnabled(context)) sheet.animate().alpha(1f).translationY(0f).setDuration(200L).start()
@@ -90,8 +101,10 @@ internal class CameoTvPlayerPanel(private val root: FrameLayout, private val doc
     /** Keeps the panel just above the controls, whatever their height. */
     fun place() {
         val params = sheet.layoutParams as? FrameLayout.LayoutParams ?: return
-        val above = (root.height - controlsTop()).takeIf { dock.isLaidOut && root.height > 0 } ?: px(170f)
-        val margin = above + px(10f)
+        // On the Quest it stands 12 points above the bar's glass (the bar is its own pane); on tvOS above its first row.
+        val top = if (vision) dock.top else controlsTop()
+        val above = (root.height - top).takeIf { dock.isLaidOut && root.height > 0 } ?: px(170f)
+        val margin = above + if (vision) pt(12f) else px(10f)
         if (params.bottomMargin != margin) sheet.layoutParams = params.apply { bottomMargin = margin }
     }
 
@@ -125,7 +138,13 @@ internal class CameoTvPlayerPanel(private val root: FrameLayout, private val doc
             isFocusable = false
             descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
             addView(line)
-        }, LinearLayout.LayoutParams(-1, -2))
+            // On the Quest the row runs to the pane's edges and is cut by them, as a visionOS shelf is: nothing grows
+            // out of it, so nothing needs to pass its edge.
+            if (vision) {
+                isHorizontalScrollBarEnabled = false
+                setPaddingRelative(pt(28f), 0, pt(28f), 0)
+            }
+        }, LinearLayout.LayoutParams(-1, -2).apply { if (vision) { marginStart = -pt(28f); marginEnd = -pt(28f) } })
         return line
     }
 
@@ -141,6 +160,15 @@ internal class CameoTvPlayerPanel(private val root: FrameLayout, private val doc
         defaultFocusHighlightEnabled = false
         id = View.generateViewId()
         background = capsule(0x33FFFFFF)
+        if (vision) {
+            // visionOS's Regular button: a capsule on the resting platter, Semibold 17, lit by the pointer.
+            typeface = CameoTvPlayerChrome.typeface(context, 590)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, CameoTvTextStyle.size(17f * point))
+            setPadding(pt(20f), 0, pt(20f), 0)
+            background = CameoSpatial.hoverPlate(oval = false, corner = 22f * point, rest = CameoTvKit.VISION_PLATTER)
+            setOnClickListener { run() }
+            return@apply
+        }
         setOnFocusChangeListener { view, focused ->
             (view as TextView).setTextColor(if (focused) 0xFF1C1C1E.toInt() else Color.WHITE)
             view.background = capsule(if (focused) 0xFFF5F5F7.toInt() else 0x33FFFFFF)
@@ -164,6 +192,22 @@ internal class CameoTvPlayerPanel(private val root: FrameLayout, private val doc
         defaultFocusHighlightEnabled = false
         id = View.generateViewId()
         fun surface(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = px(6f).toFloat() }
+        if (vision) {
+            // visionOS's Large buttons: Play the Selected capsule (white, black type), the other on the platter.
+            text = label
+            typeface = CameoTvPlayerChrome.typeface(context, 590)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, CameoTvTextStyle.size(19f * point))
+            setTextColor(if (play) 0xFF000000.toInt() else CameoTvKit.VISION_TEXT)
+            background = if (play) android.graphics.drawable.StateListDrawable().apply {
+                fun fill(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = 26f * point }
+                addState(intArrayOf(android.R.attr.state_pressed), fill(0xD9FFFFFF.toInt()))
+                addState(intArrayOf(android.R.attr.state_hovered), fill(0xFFFFFFFF.toInt()))
+                addState(intArrayOf(android.R.attr.state_focused), fill(0xFFFFFFFF.toInt()))
+                addState(intArrayOf(), fill(0xF5FFFFFF.toInt()))
+            } else CameoSpatial.hoverPlate(oval = false, corner = 26f * point, rest = CameoTvKit.VISION_PLATTER)
+            setOnClickListener { run() }
+            return@apply
+        }
         // The kit's button: its material at rest, white at 90% with black type under focus.
         background = surface(CameoTvKit.MATERIAL)
         setOnFocusChangeListener { view, focused ->
@@ -192,7 +236,7 @@ internal class CameoTvPlayerPanel(private val root: FrameLayout, private val doc
         val still = ImageView(context).apply {
             tag = "cameo-tv:player-info-still"
             scaleType = ImageView.ScaleType.CENTER_CROP
-            background = GradientDrawable().apply { setColor(0xFF2C2C2E.toInt()); cornerRadius = px(6f).toFloat() }
+            background = GradientDrawable().apply { setColor(0xFF2C2C2E.toInt()); cornerRadius = if (vision) 16f * point else px(6f).toFloat() }
             clipToOutline = true
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
@@ -243,8 +287,9 @@ internal class CameoTvPlayerPanel(private val root: FrameLayout, private val doc
             orientation = LinearLayout.VERTICAL
             clipChildren = false
             clipToPadding = false
-            addView(primary, LinearLayout.LayoutParams(-1, px(33f)))
-            addView(secondary, LinearLayout.LayoutParams(-1, px(33f)).apply { topMargin = px(14f) })
+            // visionOS's Large buttons are 52 points tall, 12 apart; tvOS's plates 66 and 28.
+            addView(primary, LinearLayout.LayoutParams(-1, if (vision) pt(52f) else px(33f)))
+            addView(secondary, LinearLayout.LayoutParams(-1, if (vision) pt(52f) else px(33f)).apply { topMargin = if (vision) pt(12f) else px(14f) })
         }
         primary.nextFocusDownId = secondary.id; secondary.nextFocusUpId = primary.id
         listOf(primary, secondary).forEach { it.nextFocusLeftId = it.id; it.nextFocusRightId = it.id }
@@ -253,7 +298,7 @@ internal class CameoTvPlayerPanel(private val root: FrameLayout, private val doc
         line.addView(buttons, LinearLayout.LayoutParams(px(180f), -2).apply { marginEnd = px(8f) })
         // The still sits 20 points inside the panel's edge, as in the kit (the panel pads its other tabs more).
         content.addView(line, LinearLayout.LayoutParams(-1, -2).apply {
-            marginStart = -px(14f); marginEnd = -px(6f); topMargin = -px(6f); bottomMargin = -px(6f)
+            if (!vision) { marginStart = -px(14f); marginEnd = -px(6f); topMargin = -px(6f); bottomMargin = -px(6f) }
         })
         return Info(still, name, about, factLine, primary, secondary)
     }
@@ -261,7 +306,7 @@ internal class CameoTvPlayerPanel(private val root: FrameLayout, private val doc
     /** A 16:9 picture card with a title and a quiet line, for episodes and chapters. */
     fun card(key: String, picture: String?, heading: String, detail: String, active: Boolean, width: Float, run: () -> Unit): Pair<View, ImageView> {
         val art = FrameLayout(context).apply {
-            background = GradientDrawable().apply { setColor(0xFF2C2C2E.toInt()); cornerRadius = px(9f).toFloat() }
+            background = GradientDrawable().apply { setColor(0xFF2C2C2E.toInt()); cornerRadius = if (vision) 16f * point else px(9f).toFloat() }
             clipToOutline = true
         }
         val still = CameoTvArtworkImage(context)
@@ -272,7 +317,7 @@ internal class CameoTvPlayerPanel(private val root: FrameLayout, private val doc
         }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { topMargin = px(7f); leftMargin = px(7f) })
         if (picture != null && picture.startsWith("https://")) load(still, picture)
         val name = text(heading, 13f, Color.WHITE, 600)
-        val line = text(detail, 11f, 0xB3FFFFFF.toInt(), 500)
+        val line = text(detail, 11f, if (vision) 0x99FFFFFF.toInt() else 0xB3FFFFFF.toInt(), if (vision) 400 else 500)
         val cell = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             tag = key
@@ -289,7 +334,7 @@ internal class CameoTvPlayerPanel(private val root: FrameLayout, private val doc
             addView(art, LinearLayout.LayoutParams(-1, (px(width - 10f) * 9f / 16f).roundToInt()))
             addView(name, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(7f) })
             if (detail.isNotBlank()) addView(line, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(2f) })
-            val depth = CameoTvPosterDepth(art, 9, 0xFFF5F5F7.toInt())
+            val depth = CameoTvPosterDepth(art, if (vision) 12 else 9, 0xFFF5F5F7.toInt())
             setOnFocusChangeListener { _, focused -> depth.focus(focused) }
             setOnClickListener { run() }
         }

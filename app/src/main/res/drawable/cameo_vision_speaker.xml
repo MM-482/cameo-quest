@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sound (the kit's speaker.wave.3, 31 x 22 points): Cameo's audio choices. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="31dp" android:height="22dp" android:viewportWidth="31" android:viewportHeight="22">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M1,8.4 Q1,7 2.4,7 H5.6 L11,2.4 Q12.6,1.1 12.6,3.2 V18.8 Q12.6,20.9 11,19.6 L5.6,15 H2.4 Q1,15 1,13.6 Z" />
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:pathData="M16.4,7.4 A5,5 0 0 1 16.4,14.6 M20,4.4 A9.4,9.4 0 0 1 20,17.6 M23.6,1.4 A13.6,13.6 0 0 1 23.6,20.6" />
+</vector>

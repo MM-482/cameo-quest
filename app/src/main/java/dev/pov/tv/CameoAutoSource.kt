@@ -12,6 +12,8 @@ import dev.pov.tv.data.SourceItem
  *
  * Where the device has learned how fast video reaches it ([CameoDeliverySpeed]), versions that weigh more than
  * that come after every version that fits: a picture that keeps pausing is worse than a lighter one that plays.
+ * Versions this device's video hardware cannot keep up with ([CameoVideoHardware]: codec, 10-bit colour, size and
+ * frame rate) come after all of those: they stutter however fast they arrive.
  */
 internal object CameoAutoSource {
     enum class Limit(val id: String, val label: String, val tier: Int) {
@@ -22,7 +24,8 @@ internal object CameoAutoSource {
         }
     }
 
-    data class Preferences(val limit: Limit, val englishAudio: Boolean, val av1Decoder: Boolean)
+    data class Preferences(val limit: Limit, val englishAudio: Boolean, val av1Decoder: Boolean,
+        val hardware: CameoVideoHardware.Device? = null)
 
     private const val UNKNOWN_TIER = 1
     private val tiers = mapOf("4K" to 4, "1080p" to 3, "720p" to 2, "576p" to 1, "480p" to 1, "360p" to 0, "240p" to 0)
@@ -57,7 +60,7 @@ internal object CameoAutoSource {
     }
 
     fun preferences(limitId: String?, audioLanguage: String?) =
-        Preferences(Limit.from(limitId), audioLanguage == "en", deviceDecodesAv1)
+        Preferences(Limit.from(limitId), audioLanguage == "en", deviceDecodesAv1, CameoVideoHardware.device)
 
     fun playableNow(source: SourceItem) = source.directUrl.isNotBlank() || source.cached
 
@@ -82,10 +85,14 @@ internal object CameoAutoSource {
             val steady = if (resolution >= 4 && remux.containsMatchIn(text)) -1 else 0
             // Among versions too heavy for the connection, the lightest pauses least.
             val weight = if (CameoDeliverySpeed.tooHeavy(source, delivery)) CameoDeliverySpeed.kbit(source, delivery!!.minutes) ?: 0 else 0
-            Ranked(source, tier, language + steady, index, weight)
-        }.sortedWith(compareBy<Ranked> { it.tooHeavyKbit }.thenByDescending { it.tier }.thenByDescending { it.preference }
+            Ranked(source, tier, language + steady, index, weight, preferences.hardware?.plays(source) == false)
+        }.sortedWith(compareBy<Ranked> { it.stutters }.thenBy { it.tooHeavyKbit }.thenByDescending { it.tier }.thenByDescending { it.preference }
             .thenBy { it.order }).map { it.source }
 
-    /** [tooHeavyKbit] is 0 for a version that fits the connection, or whose weight is not known. */
-    private data class Ranked(val source: SourceItem, val tier: Int, val preference: Int, val order: Int, val tooHeavyKbit: Int)
+    /**
+     * [tooHeavyKbit] is 0 for a version that fits the connection, or whose weight is not known. [stutters] is true for
+     * a version this device's video hardware is known not to keep up with.
+     */
+    private data class Ranked(val source: SourceItem, val tier: Int, val preference: Int, val order: Int, val tooHeavyKbit: Int,
+        val stutters: Boolean)
 }

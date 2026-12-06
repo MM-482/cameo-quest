@@ -44,7 +44,24 @@ internal class CameoTvPictureInPicture(private val context: Context, theme: Them
     }
     private val status: TextView = ui.text("", 10, 0xCCFFFFFF.toInt()).apply { maxLines = 1; tag = "cameo-tv:pip-status"; visibility = View.GONE }
 
-    val frame: FrameLayout = FrameLayout(context).apply {
+    val frame: FrameLayout = object : FrameLayout(context) {
+        // A pointer (the Quest's controller, a mouse) picks the control it rests on, and a press acts on the
+        // control under it. The remote keeps choosing with left and right.
+        override fun dispatchHoverEvent(event: android.view.MotionEvent): Boolean {
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_HOVER_ENTER, android.view.MotionEvent.ACTION_HOVER_MOVE -> point(event.x, event.y)
+                // Hover also ends when a pinch begins, on the spot: only a pointer that left lets go of the choice.
+                android.view.MotionEvent.ACTION_HOVER_EXIT ->
+                    if (event.x < 0f || event.y < 0f || event.x >= width || event.y >= height) point(-1f, -1f)
+            }
+            return super.dispatchHoverEvent(event)
+        }
+
+        override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+            if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) point(event.x, event.y)
+            return super.dispatchTouchEvent(event)
+        }
+    }.apply {
         id = View.generateViewId()
         tag = "cameo-tv:pip"
         isFocusable = true
@@ -131,6 +148,7 @@ internal class CameoTvPictureInPicture(private val context: Context, theme: Them
 
     /** Moves the choice left (-1) or right (1); false at either end, where focus may leave the picture. */
     fun move(direction: Int): Boolean {
+        pointing = false
         val next = (chosen + direction).coerceIn(0, controls.lastIndex)
         if (next == chosen) return false
         chosen = next
@@ -139,9 +157,30 @@ internal class CameoTvPictureInPicture(private val context: Context, theme: Them
     }
 
     private fun paintControls() {
-        controls.forEachIndexed { index, control -> control.lit = index == chosen }
-        controlName.text = CONTROL_NAMES[chosen]
-        controlName.translationX = (chosen - 1) * pt(90f).toFloat()
+        val shown = if (pointing) pointed else chosen
+        controls.forEachIndexed { index, control -> control.lit = index == shown }
+        controlName.text = CONTROL_NAMES[shown.coerceAtLeast(0)]
+        controlName.translationX = (shown.coerceAtLeast(0) - 1) * pt(90f).toFloat()
+        controlName.alpha = if (shown < 0) 0f else 1f
+    }
+
+    private var pointing = false
+    private var pointed = -1
+
+    /**
+     * The control under a pointer at ([x], [y]) lights and becomes the choice; anywhere else on the picture nothing
+     * is lit and a press returns to the video.
+     */
+    private fun point(x: Float, y: Float) {
+        val line = controlLine
+        pointing = x >= 0f && y >= 0f
+        pointed = if (!pointing || line == null || line.visibility != View.VISIBLE) -1 else controls.indexOfFirst { control ->
+            val cx = line.left + control.left + control.width / 2f
+            val cy = line.top + control.top + control.height / 2f
+            kotlin.math.hypot(x - cx, y - cy) <= control.width * 50f / 150f
+        }
+        chosen = if (pointed >= 0) pointed else FULL_SCREEN
+        if (line?.visibility == View.VISIBLE) paintControls()
     }
 
     /** Kit points to pixels (the kit's screen is 1920 points wide). */
@@ -224,7 +263,7 @@ internal class CameoTvPictureInPicture(private val context: Context, theme: Them
      * gains no ring.
      */
     fun focus(focused: Boolean) {
-        if (focused) { chosen = FULL_SCREEN; paintControls() }
+        if (focused && !pointing) { chosen = FULL_SCREEN; paintControls() }
         controlLine?.visibility = if (focused) View.VISIBLE else View.GONE
         controlName.visibility = if (focused) View.VISIBLE else View.GONE
         captionView?.visibility = if (focused) View.GONE else View.VISIBLE

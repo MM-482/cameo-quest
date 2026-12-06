@@ -53,9 +53,24 @@ internal class CameoTvAnimeChooser(
             background = CameoTvPane.surface(ui, palette, radius = 24)
             elevation = ui.px(14).toFloat()
         }
-        panel.addView(ui.text(title, 27, 0xFFFFF6ED.toInt(), bold = true).apply {
+        val heading = ui.text(title, 27, 0xFFFFF6ED.toInt(), bold = true).apply {
             if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
-        }, LinearLayout.LayoutParams(-1, -2).apply {
+        }
+        var close: () -> Unit = {}
+        if (CameoSpatial.active) {
+            // The Quest has no Back key: visionOS's close button beside the title, and a press beside the panel.
+            val point = activity.resources.displayMetrics.widthPixels / 1280f
+            panel.addView(LinearLayout(activity).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(CameoSpatial.closeButton(activity, point) { close() },
+                    LinearLayout.LayoutParams((44f * point).toInt(), (44f * point).toInt()))
+            }, LinearLayout.LayoutParams(-1, -2).apply {
+                marginStart = ui.px(9)
+                marginEnd = ui.px(4)
+                bottomMargin = ui.px(15)
+            })
+        } else panel.addView(heading, LinearLayout.LayoutParams(-1, -2).apply {
             marginStart = ui.px(9)
             marginEnd = ui.px(9)
             bottomMargin = ui.px(15)
@@ -100,6 +115,10 @@ internal class CameoTvAnimeChooser(
                 decorView.systemUiVisibility = activity.window.decorView.systemUiVisibility
             }
         }
+        close = { dialog.close(null) }
+        // A press beside the panel leaves the chooser, as a tap outside a visionOS sheet does.
+        dim.isClickable = true
+        dim.setOnClickListener { dialog.close(null) }
         val rows = entries.mapIndexed { index, entry ->
             row(entry, showArtwork, selected == index) { dialog.close(index) }.also { row ->
                 list.addView(row, LinearLayout.LayoutParams(-1, rowHeight).apply {
@@ -233,6 +252,20 @@ internal class CameoTvAnimeChooser(
         }
 
         override fun cancel() = close(null)
+
+        // On the Quest what the pointer rests on takes focus, so a row lights under it and one pinch picks it.
+        override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+            if (CameoSpatial.active && event.actionMasked == android.view.MotionEvent.ACTION_DOWN)
+                window?.decorView?.let { CameoSpatial.focusUnder(it, event.x, event.y) }
+            return super.dispatchTouchEvent(event)
+        }
+
+        override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean {
+            if (CameoSpatial.active && (event.actionMasked == android.view.MotionEvent.ACTION_HOVER_MOVE ||
+                    event.actionMasked == android.view.MotionEvent.ACTION_HOVER_ENTER))
+                window?.decorView?.let { CameoSpatial.focusUnder(it, event.x, event.y) }
+            return super.dispatchGenericMotionEvent(event)
+        }
 
         fun close(index: Int?) {
             if (leaving || !isShowing) return

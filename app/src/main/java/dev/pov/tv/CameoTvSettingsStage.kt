@@ -231,20 +231,16 @@ internal object CameoTvSettingsStage {
         android.graphics.drawable.StateListDrawable().apply {
             val focus = android.R.attr.state_focused
             val pressed = android.R.attr.state_pressed
+            // The kit's list plate: empty at rest, white at 90% under focus with 16 point corners.
             addState(intArrayOf(-android.R.attr.state_enabled), android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
-            addState(intArrayOf(focus, pressed), ui.rounded(0xFFD9D9DE.toInt(), 12))
-            addState(intArrayOf(focus), ui.gradient(intArrayOf(0xFFFFFFFF.toInt(), 0xFFF2F2F5.toInt()),
-                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, 12))
-            addState(intArrayOf(pressed), ui.rounded(0x2EFFFFFF, 12))
+            addState(intArrayOf(focus, pressed), ui.rounded(0xCCFFFFFF.toInt(), 8))
+            addState(intArrayOf(focus), ui.rounded(CameoTvKit.PLATE, 8))
+            addState(intArrayOf(pressed), ui.rounded(0x2EFFFFFF, 8))
             addState(intArrayOf(), android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
         }
 
-    /** Small-capital group heading, as tvOS heads each group of settings. */
+    /** The kit's section header (Bold 23, white at 30% added, as written), as tvOS heads each group of settings. */
+    @Suppress("UNUSED_PARAMETER")
     fun heading(ui: ConceptUi, palette: ThemePalette, title: String): TextView =
-        ui.text(title.uppercase(java.util.Locale.getDefault()), 13, ui.alpha(palette.text, 150), true).apply {
-            letterSpacing = .06f
-            maxLines = 1
-            if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
-            contentDescription = title
-        }
+        CameoTvKitList.section(ui, title).apply { contentDescription = title }
 }

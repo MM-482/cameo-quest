@@ -88,25 +88,33 @@ class CameoLogoRenderTest {
         return ring
     }
 
-    private fun icon(size: Int, light: Boolean): Bitmap {
+    /** What an icon picture holds: all of it, only its ground, or only the mark on nothing (Meta's spatial layers). */
+    private enum class Layer { WHOLE, GROUND, MARK }
+
+    /**
+     * [squared]: Meta's rule for Quest icons, a solid square with square corners and no see-through pixels (Meta
+     * rounds the corners itself, and adds its own shadow and depth).
+     */
+    private fun icon(size: Int, light: Boolean, squared: Boolean = false, layer: Layer = Layer.WHOLE): Bitmap {
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val s = size.toFloat()
         val unit = s / 256f
-        val shape = outline(s)
+        val shape = if (squared) Path().apply { addRect(0f, 0f, s, s, Path.Direction.CW) } else outline(s)
         // The ground: graphite to near black (or warm ivory in the light icon), lit a little from above.
         val ground = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = if (light) LinearGradient(0f, 0f, 0f, s, intArrayOf(0xFFFFFBF2.toInt(), 0xFFEFE3CC.toInt()), null, Shader.TileMode.CLAMP)
                 else LinearGradient(0f, 0f, 0f, s, intArrayOf(0xFF34343A.toInt(), 0xFF17171A.toInt(), 0xFF0A0A0C.toInt()), floatArrayOf(0f, .55f, 1f), Shader.TileMode.CLAMP)
         }
-        canvas.drawPath(shape, ground)
+        if (layer != Layer.MARK) canvas.drawPath(shape, ground)
         canvas.save()
         canvas.clipPath(shape)
         // A warm glow under the mark, as glass throws onto what it lies on.
-        canvas.drawCircle(s / 2f, s * .54f, s * .46f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        if (layer != Layer.MARK) canvas.drawCircle(s / 2f, s * .54f, s * .46f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(s / 2f, s * .54f, s * .46f,
                 intArrayOf(if (light) 0x33C8954A else 0x2EE0B36A, 0x00000000), null, Shader.TileMode.CLAMP)
         })
+        if (layer == Layer.GROUND) { canvas.restore(); return bitmap }
         val glyph = mark(s)
         // Its shadow, soft and a little below.
         canvas.save()
@@ -129,24 +137,25 @@ class CameoLogoRenderTest {
         val inside = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN) }
         canvas.drawRect(0f, 0f, s, s, inside.apply { color = 0 })
         canvas.restoreToCount(layer)
-        val rim = canvas.saveLayer(0f, 0f, s, s, null)
+        // Kept inside the mark (a clip, as a DST_IN path leaves everything outside the path untouched), so the rim
+        // reads as an edge of the glass and not an outline around it.
+        val rim = canvas.save()
+        canvas.clipPath(glyph)
         canvas.drawPath(glyph, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE; strokeWidth = 3.2f * unit
             shader = LinearGradient(0f, s * .18f, 0f, s * .82f, intArrayOf(0xE6FFFFFF.toInt(), 0x26FFFFFF, 0x00FFFFFF, 0x4D3A2408),
                 floatArrayOf(0f, .34f, .6f, 1f), Shader.TileMode.CLAMP)
         })
-        // Keep the rim's inner half only, so it reads as an edge of the glass and not an outline around it.
-        canvas.drawPath(glyph, Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN); color = Color.WHITE })
         canvas.restoreToCount(rim)
         // A broad sheen across the upper half of the mark.
-        val sheen = canvas.saveLayer(0f, 0f, s, s, null)
+        val sheen = canvas.save()
+        canvas.clipPath(glyph)
         canvas.drawRect(0f, 0f, s, s * .5f, Paint().apply {
             shader = LinearGradient(0f, s * .14f, 0f, s * .5f, intArrayOf(0x40FFFFFF, 0x00FFFFFF), null, Shader.TileMode.CLAMP)
         })
-        canvas.drawPath(glyph, Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN); color = Color.WHITE })
         canvas.restoreToCount(sheen)
-        // The icon's own edge: a hair of light at the top, as every iOS icon has.
-        canvas.drawPath(outline(s, 1.2f * unit), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // The icon's own edge: a hair of light at the top, as every iOS icon has (Meta draws its own edge).
+        if (!squared) canvas.drawPath(outline(s, 1.2f * unit), Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE; strokeWidth = 2.2f * unit
             shader = LinearGradient(0f, 0f, 0f, s, intArrayOf(if (light) 0x99FFFFFF.toInt() else 0x47FFFFFF, 0x00FFFFFF, if (light) 0x1A000000 else 0x33000000),
                 floatArrayOf(0f, .42f, 1f), Shader.TileMode.CLAMP)
@@ -166,5 +175,31 @@ class CameoLogoRenderTest {
         for ((name, picture) in listOf("cameo-arc-ios-dark" to dark, "cameo-arc-ios-light" to icon(1024, light = true))) {
             File(folder, "$name.png").outputStream().use { check(picture.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         }
+    }
+
+    /**
+     * Cameo's icons for the Quest, by Meta's asset rules: the 512 pixel store and library icon (square corners, solid,
+     * no see-through), the launcher's own picture in the same style, and the 180 pixel spatialized icon as its two
+     * layers (a solid background; the mark on nothing, inside the 18 pixel safe margin).
+     */
+    @Test fun `the Quest's icons follow Meta's rules`() {
+        val store = icon(512, light = false, squared = true)
+        for ((x, y) in listOf(0 to 0, 511 to 0, 0 to 511, 511 to 511, 256 to 4))
+            assertTrue("solid at $x,$y", Color.alpha(store.getPixel(x, y)) == 255)
+        val gold = store.getPixel((512 * (128 - 67) / 256f).toInt(), 256)
+        assertTrue("gold ${Integer.toHexString(gold)}", Color.red(gold) > 170 && Color.blue(gold) < Color.red(gold))
+        val background = icon(180, light = false, squared = true, layer = Layer.GROUND)
+        assertTrue((0 until 180).all { Color.alpha(background.getPixel(it, it)) == 255 })
+        val foreground = icon(180, light = false, squared = true, layer = Layer.MARK)
+        out?.let { folder ->
+            check(folder.mkdirs() || folder.isDirectory)
+            for ((name, picture) in listOf("cameo-quest-icon-512" to store, "cameo-quest-launcher-1024" to icon(1024, light = false, squared = true),
+                "cameo-quest-spatial-background-180" to background, "cameo-quest-spatial-foreground-180" to foreground)) {
+                File(folder, "$name.png").outputStream().use { check(picture.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            }
+        }
+        for (y in 0 until 180) for (x in 0 until 180) if (x < 18 || y < 18 || x >= 162 || y >= 162)
+            assertTrue("the mark stays inside the safe margin ($x,$y): ${Integer.toHexString(foreground.getPixel(x, y))}",
+                Color.alpha(foreground.getPixel(x, y)) < 8)
     }
 }

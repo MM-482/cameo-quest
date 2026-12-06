@@ -15,16 +15,26 @@ internal object CameoTvKit {
     const val PLATE_TAB = 0xFFD0D1D3.toInt()
     /** The selected tab while focus is elsewhere: the same at 50%. */
     const val PLATE_TAB_SELECTED = 0x80D0D1D3.toInt()
-    /** A focused alert button or option: white at 75%. */
-    const val PLATE_ALERT = 0xBFFFFFFF.toInt()
-    /** A focused button or list row: white at 90%. */
-    const val PLATE = 0xE6FFFFFF.toInt()
-    /** A focused context-menu row: white at 95%. */
-    const val PLATE_MENU = 0xF2FFFFFF.toInt()
+    /** A focused alert button or option: white at 75% (visionOS's hover on the Quest). */
+    val PLATE_ALERT: Int get() = if (CameoSpatial.active) VISION_HOVER else 0xBFFFFFFF.toInt()
+    /** A focused button or list row: white at 90% (visionOS's hover on the Quest). */
+    val PLATE: Int get() = if (CameoSpatial.active) VISION_HOVER else 0xE6FFFFFF.toInt()
+    /** A focused context-menu row: white at 95% (visionOS's hover on the Quest). */
+    val PLATE_MENU: Int get() = if (CameoSpatial.active) VISION_HOVER else 0xF2FFFFFF.toInt()
+    /**
+     * visionOS (Apple's visionOS 26 kit), as Cameo's Quest window shows it: a control at rest stands on a soft platter
+     * (white at 6% lightened and #5E5E5E at 18% in Colour Dodge over the glass, about white at 10% here); what the
+     * pointer rests on brightens with the kit's hover glow (about white at 22%) and keeps its white type, instead of
+     * tvOS's white plate with black type. Lists' symbols are the kit's blue.
+     */
+    const val VISION_PLATTER = 0x1AFFFFFF
+    const val VISION_HOVER = 0x38FFFFFF
+    const val VISION_TEXT = 0xF5FFFFFF.toInt()
+    const val VISION_BLUE = 0xFF0091FF.toInt()
     /** A focused player tab. */
     const val PLATE_PLAYER = 0xFFEBEBEB.toInt()
-    /** Type on a focused plate. */
-    const val INK = 0xFF000000.toInt()
+    /** Type on a focused plate: black on tvOS's white plate; white on visionOS's hover. */
+    val INK: Int get() = if (CameoSpatial.active) VISION_TEXT else 0xFF000000.toInt()
     const val TEXT = 0xFFFFFFFF.toInt()
     /** Secondary type: white at 50%. Tertiary: white at 30%. */
     const val TEXT_SECONDARY = 0x80FFFFFF.toInt()

@@ -162,7 +162,6 @@ class MainActivity : Activity() {
     }
     private var activeTvSearch: CameoTvSearch? = null
     private var tvSearchOverlay: CameoTvSearchOverlay? = null
-    private var tvAnimeEpisodeBrowser: CameoTvAnimeEpisodeBrowser? = null
     private val mobileCategorySnapshots = mutableMapOf<String, NavigationSnapshot>()
     /** On the phone, the place Settings was opened from, where Back from Settings returns. */
     private var placeBeforeSettings: String? = null
@@ -241,6 +240,14 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         CameoStartTrace.mark("onCreate")
         super.onCreate(savedInstanceState)
+        // On the Quest Cameo only runs inside its window in the room. Android can bring this screen back on its own
+        // (after a crash it reopened it as a flat window, and a film's sound went on with nothing to stop it): send it
+        // back to the room, which opens Cameo's window again.
+        if (CameoSpatial.active && outsideTheRoom()) {
+            runCatching { startActivity(Intent(this, Class.forName("dev.pov.tv.CameoQuestActivity")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            finish()
+            return
+        }
         // On a phone, Android's own parts (a text field's cursor and selection) take the kit's blue too.
         if (mobileMode) getTheme().applyStyle(R.style.CameoPhoneKit, true)
         CameoTvTextStyle.load(this)
@@ -305,6 +312,10 @@ class MainActivity : Activity() {
         setIntent(intent)
         val activeProfile = profiles.active()
         if (activeProfile.id != profile.id) presentProfile(activeProfile, openSettings = false)
+        // The player hands a title back to start (another episode from its Episodes tab, Up Next, a lighter version)
+        // before this screen resumes, while the player it opened still counts as starting. That start is over: left
+        // standing, Play would quietly do nothing here and leave the old video playing in the mini player.
+        if (!resumed && intent.hasExtra("open_identity")) launchingPlayer = false
         openRequestedIdentity()
         if (!publicPreview) openIncomingVideos()
     }
@@ -449,9 +460,12 @@ class MainActivity : Activity() {
         }
         val value=intent.getStringExtra("open_identity")?:return;intent.removeExtra("open_identity")
         val chooseSource = intent.getBooleanExtra("choose_source", false); intent.removeExtra("choose_source")
+        val fromPlayer = intent.getBooleanExtra("from_player", false); intent.removeExtra("from_player")
         val identity=runCatching{PlaybackIdentity.fromJson(org.json.JSONObject(value))}.getOrNull()?:return
-        if(identity.catalogNamespace.isBlank()&&identity.imdbId.matches(Regex("tt[0-9]+"))&&identity.type in setOf("movie","series"))
-            navigate{showSources(identity, state = SourcePickerState(manual = chooseSource))}
+        if(identity.catalogNamespace.isBlank()&&identity.imdbId.matches(Regex("tt[0-9]+"))&&identity.type in setOf("movie","series")) {
+            startCoverOpaque = fromPlayer
+            try { navigate{showSources(identity, state = SourcePickerState(manual = chooseSource))} } finally { startCoverOpaque = false }
+        }
     }
     override fun onResume() {
         CameoStartTrace.mark("onResume")
@@ -638,6 +652,24 @@ class MainActivity : Activity() {
             .setPositiveButton(if (InAppPlaybackSession.hasActive()) "Stop and leave" else "Leave") { _, _ -> InAppPlaybackSession.stop(); finish() }
             .setNegativeButton("Stay", null).show()
     }
+    // On the Quest a pinch acts on what it starts on at once: the control takes focus first (without moving the page),
+    // so a control that takes focus on a press does not need a second one.
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        if (CameoSpatial.active && ::shellRoot.isInitialized && event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+            CameoSpatial.focusUnder(window.decorView, event.x, event.y)
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    // On the Quest what the pointer rests on takes focus, as visionOS lights what you look at.
+    override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean {
+        if (CameoSpatial.active && ::shellRoot.isInitialized &&
+            (event.actionMasked == android.view.MotionEvent.ACTION_HOVER_MOVE || event.actionMasked == android.view.MotionEvent.ACTION_HOVER_ENTER)) {
+            CameoSpatial.focusUnder(window.decorView, event.x, event.y)
+        }
+        return super.dispatchGenericMotionEvent(event)
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) { nudgeIdle(); remoteKeyCount++ }
         if (automaticStart != null) {
@@ -648,7 +680,6 @@ class MainActivity : Activity() {
             return true
         }
         if (activeTvSearch?.handleHardwareKey(event) == true) return true
-        if (tvAnimeEpisodeBrowser?.handleRemoteKey(event) == true) return true
         if (cameoTv && ::focusController.isInitialized && focusController.paceRemoteKey(event)) return true
         if (event.keyCode == KeyEvent.KEYCODE_MENU) {
             var focused: View? = currentFocus
@@ -805,6 +836,11 @@ class MainActivity : Activity() {
             shellRoot = rendered.root; body = rendered.body; scroller = rendered.scroller
             heroBackdrop = rendered.heroBackdrop; backdropArt = rendered.backdropArt; badge = rendered.badge
             navigationViews.putAll(rendered.navigationViews)
+            // On the Quest the places are opened from visionOS's tab bar beside the window.
+            if (CameoSpatial.active) CameoSpatial.offer(rendered.navigationViews.map { (key, view) ->
+                CameoSpatial.Place(key, view.contentDescription?.toString()?.takeIf(String::isNotBlank) ?: key.replaceFirstChar(Char::uppercase))
+            }) { key -> navigationViews[key]?.performClick() }
+            if (CameoSpatial.active) visionBackButton()
             if (cameoTv && !publicPreview && !kidsActive) navigationViews["home"]?.setOnLongClickListener {
                 navigate { profilePage() }
                 true
@@ -1002,6 +1038,29 @@ class MainActivity : Activity() {
         navigationViews[target.key] = frame
         paint(false)
         return frame
+    }
+
+    /** True when this screen is on the headset's own display instead of the panel display of Cameo's window. */
+    private fun outsideTheRoom(): Boolean {
+        val shown = if (android.os.Build.VERSION.SDK_INT >= 30) display?.displayId else @Suppress("DEPRECATION") windowManager.defaultDisplay.displayId
+        return shown == null || shown == android.view.Display.DEFAULT_DISPLAY
+    }
+
+    /** visionOS's back button at the window's top leading corner, shown whenever there is a page to go back to. */
+    private fun visionBackButton() {
+        val point = resources.displayMetrics.widthPixels / 1280f
+        val side = (44f * point).roundToInt()
+        val back = CameoSpatial.backButton(this, point) { @Suppress("DEPRECATION") onBackPressed() }
+        shellRoot.addView(back, FrameLayout.LayoutParams(side, side, Gravity.TOP or Gravity.START).apply {
+            leftMargin = (24f * point).roundToInt(); topMargin = (24f * point).roundToInt()
+        })
+        fun follow() {
+            val wanted = if (backStack.isNotEmpty() || automaticStart != null) View.VISIBLE else View.GONE
+            if (back.visibility != wanted) back.visibility = wanted
+            if (wanted == View.VISIBLE && shellRoot.getChildAt(shellRoot.childCount - 1) !== back) back.bringToFront()
+        }
+        shellRoot.viewTreeObserver.addOnGlobalLayoutListener { follow() }
+        follow()
     }
 
     private fun refreshNavigation() {
@@ -1400,7 +1459,6 @@ class MainActivity : Activity() {
         mountedTvGrid = null
         activeTvSearch = null
         tvSearchOverlay?.also { tvSearchOverlay = null; it.dismiss() }
-        tvAnimeEpisodeBrowser = null
         tvCategoryEntryFocus = null
         updateMountedHomeAnime = null
         mobileCategoryVisible = mobileMode && homeCategory
@@ -1426,10 +1484,16 @@ class MainActivity : Activity() {
         continueOptions.clear()
         if (!mobileMode && theme.conceptProfile != null) ConceptShellRenderer.applyContentInsets(scroller, theme, home = false)
         focusController.reset(); body.removeAllViews(); if (!slidingKeepsPicture) heroBackdrop.visibility = View.GONE
+        // Home hides the shade under the tab bar (its picture runs under the bar); every other page has it.
+        if (!slidingKeepsPicture && ::shellRoot.isInitialized && !CameoSpatial.active) shellRoot.findViewWithTag<View>("cameo-tv:header-shade")?.visibility = View.VISIBLE
+        if (CameoSpatial.active) CameoSpatial.select(destination)
         heroBackdrop.findViewById<View>(R.id.cameo_detail_artwork)?.id = View.NO_ID
         val top = when {
             mobileMode -> 16
-            cameoTv -> 28
+            // Under the kit's 157 point tab bar band a page's title stands 14 points down, as the kit's rows set
+            // their titles; an untitled page (the Library) starts level with its list.
+            CameoSpatial.active -> 0
+            cameoTv -> if (title.isBlank()) 28 else 35
             theme.layout.navigation == NavigationPlacement.LEFT_RAIL -> 63
             else -> 15
         }
@@ -1445,8 +1509,11 @@ class MainActivity : Activity() {
             if (phoneKit != null) CameoPhoneKit.text(this, title, phoneKit.titleStyle, ink, emphasized = true).apply {
                 if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
                 if (kitHeader) tag = MobileCameoRenderer.LARGE_TITLE
-            } else text(title, if (cameoTv) 36 else 29, ink, true),
-            margin(-1, -2, bottom = if (cameoTv) 12 else if (phoneKit != null && subtitle.isBlank()) 10 else if (phoneKit != null) 0 else 5))
+            } else if (CameoSpatial.active) visionPageTitle(title) else text(title, if (cameoTv) 36 else 29, ink, true),
+            margin(-1, -2, bottom = if (cameoTv) 12 else if (phoneKit != null && subtitle.isBlank()) 10 else if (phoneKit != null) 0 else 5).apply {
+                // On the Quest the title stands beside the back button when there is a page to go back to.
+                if (CameoSpatial.active && backStack.isNotEmpty()) marginStart = (60f * resources.displayMetrics.widthPixels / 1280f).roundToInt()
+            })
         if (subtitle.isNotBlank()) body.addView(
             if (phoneKit != null) CameoPhoneKit.text(this, subtitle, CameoPhoneKit.SUBHEADLINE, CameoPhoneKit.LABEL_SECONDARY, weight = 500)
             else text(subtitle, if (cameoTv) 14 else 12, muted),
@@ -1454,6 +1521,21 @@ class MainActivity : Activity() {
         val id = generation
         if (mobileMode) body.post { focusAfterRender(id) }
         return id
+    }
+
+    /** A page's title in Cameo's Quest window: the visionOS kit's window header, Bold 29 on a 44 point line. */
+    private fun visionPageTitle(title: String) = TextView(this).apply {
+        val point = resources.displayMetrics.widthPixels / 1280f
+        text = title
+        setTextColor(CameoTvKit.VISION_TEXT)
+        typeface = CameoTvPlayerChrome.typeface(this@MainActivity, 700)
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, CameoTvTextStyle.size(29f * point))
+        minHeight = (44f * point).roundToInt()
+        gravity = Gravity.CENTER_VERTICAL
+        includeFontPadding = false
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
     }
 
     /** The iOS 27 kit's measures for this screen, when the phone design in use is laid out to them. */
@@ -2276,6 +2358,9 @@ class MainActivity : Activity() {
             if (restoreFocus) navigationViews[destination]?.requestFocus()
             return
         }
+        // On the Quest the mini player at the window's corner is the way back to the video; tvOS's chip in the top
+        // corner would sit on the back button.
+        if (cameoTv && CameoSpatial.active) return
         if (cameoTv) {
             val first = navigationViews["home"] ?: return
             val card = CameoTvNowPlaying(this, theme, ::returnToVideo)
@@ -2399,8 +2484,9 @@ class MainActivity : Activity() {
             if (!mobileMode && pendingFocus?.key == "catalog:anime-type:$type") focusAfterRender(id)
         }
         val phoneAnime = glass != null && !cameoTv
-        val grouping = phoneAnime && type != "movie"
-        fun read(offset: Int): AnimePage = readAnimePage(type, query, offset, phoneAnime)
+        // A show stands once for all its seasons on the TV too, as on the phone; films keep their own posters.
+        val grouping = (phoneAnime || cameoTv) && type != "movie"
+        fun read(offset: Int): AnimePage = readAnimePage(type, query, offset, phoneAnime || cameoTv)
         // A choice already read opens with its posters in the same moment.
         val ready = if (restored == null && phoneAnime && skip == 0) readyAnimePage(type, query) else null
         readBrowsePage(id, restored ?: ready, { read(skip) },
@@ -2525,10 +2611,14 @@ class MainActivity : Activity() {
                 return@readTitle
             }
             val tvActions = cameoTv
+            var episodes: LinearLayout? = null
             if (tvActions) {
                 CameoTvRenderer(this, theme).titleHero(body, result.media, ::image, animeFormat(title))
                 mediaActions(result.media, animeCatalog = result)
-                if (title.type == "series") animeEpisodePicker(result)
+                if (title.type == "series" && result.groups.isNotEmpty()) episodes = column().also { section ->
+                    body.addView(section)
+                    animeEpisodePicker(result, section)
+                } else if (title.type == "series") animeEpisodePicker(result)
                 if (result.notice.isNotBlank()) body.addView(text(result.notice, 12, muted), margin(-1, -2, top = 8, bottom = 12))
             } else {
                 hero(result.media, false)
@@ -2536,7 +2626,16 @@ class MainActivity : Activity() {
             }
             val relatedHost = column(); body.addView(relatedHost, margin(-1, -2, bottom = 12))
             relatedHost.addView(text("Finding related seasons and films…", 12, muted))
-            loadRelatedAnime(title, relatedHost, id)
+            loadRelatedAnime(title, relatedHost, id, onRelated = { found ->
+                // The show's other seasons join this one's as tabs, as a TV show's seasons are, in story order.
+                val section = episodes ?: return@loadRelatedAnime
+                val seasons = CameoTvAnimeFranchise.sections(found).firstOrNull { it.key == "seasons" }?.entries.orEmpty()
+                if (seasons.size < 2 || seasons.none { it.kitsuId == title.kitsuId }) return@loadRelatedAnime
+                val focused = section.findFocus()?.tag
+                section.removeAllViews()
+                tvAnimeShelf(result, section, seasons, settle = false)
+                focused?.let { tag -> section.findViewWithTag<View>(tag)?.requestFocus() }
+            })
             if (!tvActions) {
                 mediaActions(result.media)
                 if (title.type == "series") animeEpisodePicker(result)
@@ -2628,6 +2727,7 @@ class MainActivity : Activity() {
                     if (id == generation && !isDestroyed) {
                         host.removeAllViews()
                         if (!glass && cameoTv) {
+                            onRelated?.invoke(related)
                             renderTvAnimeRelations(title, related, host)
                             ready()
                             return@runOnUiThread
@@ -2744,10 +2844,11 @@ class MainActivity : Activity() {
     private fun renderTvAnimeRelations(title: AnimeTitle, related: AnimeRelated, host: LinearLayout) {
         val sections = CameoTvAnimeFranchise.sections(related)
         if (sections.none { section -> section.entries.any { it.kitsuId != title.kitsuId } }) return
-        val row = horizontalRow(host)
-        row.addView(button("Franchise") { navigate { showTvAnimeFranchise(title, related) } }.apply {
-            tag = "related:franchise"
-        }, margin(145, 48, right = 10))
+        // The kit's segmented control: each part of the franchise as its label with 40 points either side, so all
+        // of them fit on the page; Select opens that part.
+        val bar = CameoTvSegmentedBar(this, theme, activePalette)
+        host.addView(bar.view, LinearLayout.LayoutParams(-2, dp(33)).apply { topMargin = dp(6); bottomMargin = dp(6) })
+        bar.add("related:franchise", "Franchise", selected = false) { navigate { showTvAnimeFranchise(title, related) } }
         for ((key, label, choices) in sections) {
             if (choices.none { it.kitsuId != title.kitsuId }) continue
             val active = choices.indexOfFirst { it.kitsuId == title.kitsuId }.takeIf { it >= 0 }
@@ -2755,8 +2856,7 @@ class MainActivity : Activity() {
                 val caption = listOf(animeFormat(choice), choice.year).filter(String::isNotBlank).joinToString(" · ")
                 CameoTvAnimeChooser.Entry(choice.title, caption, choice.poster.ifBlank { choice.background })
             }
-            val control = button(label) {}.apply {
-                tag = "related:$key"
+            bar.add("related:$key", label, selected = false) {}.apply {
                 setOnClickListener { opener ->
                     CameoTvAnimeChooser(this@MainActivity, theme, ::image)
                         .show(label, entries, selected = active, returnFocus = opener) { index ->
@@ -2764,7 +2864,6 @@ class MainActivity : Activity() {
                         }
                 }
             }
-            row.addView(control, margin(if (key == "seasons") 220 else 164, 48, right = 10))
         }
     }
 
@@ -2788,6 +2887,78 @@ class MainActivity : Activity() {
                 select(index)
             }.setNegativeButton("Cancel", null).show()
         }
+    }
+
+    /** An anime entry's episodes as rows: its own numbers where they differ from the show's, and the date. */
+    private fun animeEpisodeRows(result: AnimeEpisodeCatalog, group: AnimeEpisodeGroup): List<EpisodeRow> =
+        group.episodes.map { choice ->
+            val identity = choice.identity
+            val entryNumber = if (choice.catalogEpisode != identity.episode) "Entry episode ${choice.catalogEpisode}" else ""
+            val extra = buildList {
+                if (entryNumber.isNotBlank()) add(entryNumber)
+                choice.absoluteEpisode?.takeIf { result.anime.category == "series" && (it != identity.episode || entryNumber.isNotBlank()) }
+                    ?.let { add("Overall episode $it") }
+                if (choice.released.isNotBlank()) add(choice.released.take(10))
+            }.joinToString(" · ")
+            val label = if (entryNumber.isNotBlank() && EpisodePresentation.future(choice.released))
+                "${choice.title} · $entryNumber" else choice.title
+            EpisodeRow(identity, label, choice.released, extra, choice.thumbnail)
+        }
+
+    /** Another season's episodes, read once per visit; null when they could not be read. */
+    private val animeSeasonCatalogs = object : LinkedHashMap<String, AnimeEpisodeCatalog>(8, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AnimeEpisodeCatalog>?) = size > 12
+    }
+    /** The season of its show an anime page last showed, when it was another entry's. */
+    private val selectedAnimeEntries = mutableMapOf<String, String>()
+
+    private fun loadAnimeSeasonRows(season: AnimeTitle, done: (List<EpisodeRow>?) -> Unit) {
+        animeSeasonCatalogs[season.kitsuId]?.let { catalog -> done(catalog.groups.flatMap { animeEpisodeRows(catalog, it) }); return }
+        val id = generation
+        worker.execute {
+            val loaded = try { anime.details(season) } catch (_: Exception) { null }
+            runOnUiThread {
+                if (id != generation || isDestroyed) return@runOnUiThread
+                if (loaded != null) animeSeasonCatalogs[season.kitsuId] = loaded
+                done(loaded?.groups?.flatMap { animeEpisodeRows(loaded, it) })
+            }
+        }
+    }
+
+    /**
+     * An anime's episodes on the TV, as a TV show's are: every season of its show (in story order, once [seasons] are
+     * known) as tabs over a sideways row of episode cards. This entry's own parts are tabs of their own; another
+     * season's episodes are read when its tab is shown.
+     */
+    private fun tvAnimeShelf(result: AnimeEpisodeCatalog, container: LinearLayout, seasons: List<AnimeTitle>, settle: Boolean) {
+        val key = "anime:${result.anime.kitsuId}"
+        fun count(size: Int) = "$size ${if (size == 1) "episode" else "episodes"}"
+        val story = seasons.takeIf { list -> list.size > 1 && list.any { it.kitsuId == result.anime.kitsuId } } ?: listOf(result.anime)
+        val tabs = ArrayList<ShelfTab>()
+        var initial = -1
+        for (season in story) {
+            val name = animeSeasonName(story, season)
+            if (season.kitsuId == result.anime.kitsuId) {
+                result.groups.forEach { group ->
+                    val label = when {
+                        story.size == 1 -> group.title
+                        result.groups.size == 1 -> name
+                        else -> "$name · ${group.title}"
+                    }
+                    if (selectedAnimeEntries[key] == null && selectedSeasons[key] == group.season) initial = tabs.size
+                    tabs += ShelfTab(label, "$label, ${count(group.episodes.size)}", "anime-group:$key", "anime-season:$key:${group.season}",
+                        shown = { selectedSeasons[key] = group.season; selectedAnimeEntries.remove(key) }) { done -> done(animeEpisodeRows(result, group)) }
+                }
+            } else {
+                if (selectedAnimeEntries[key] == season.kitsuId) initial = tabs.size
+                tabs += ShelfTab(name, listOf(name, season.year).filter(String::isNotBlank).joinToString(", "), "anime-group:$key",
+                    "anime-entry:$key:${season.kitsuId}", shown = { selectedAnimeEntries[key] = season.kitsuId }) { done ->
+                    loadAnimeSeasonRows(season, done)
+                }
+            }
+        }
+        if (initial < 0) initial = tabs.indexOfFirst { it.restTag.startsWith("anime-season:$key:") }.coerceAtLeast(0)
+        tvEpisodeShelf(container, tabs, initial, settle)
     }
 
     private fun animeEpisodePicker(result: AnimeEpisodeCatalog, container: LinearLayout = body, glass: Boolean = false) {
@@ -2855,26 +3026,10 @@ class MainActivity : Activity() {
             paint()
             return { found -> show = usable(found); paint() }
         }
-        fun renderRows(group: AnimeEpisodeGroup, destination: LinearLayout) {
-            val items = group.episodes.map { choice ->
-                val identity = choice.identity
-                val entryNumber = if (choice.catalogEpisode != identity.episode) "Entry episode ${choice.catalogEpisode}" else ""
-                val extra = buildList {
-                    if (entryNumber.isNotBlank()) add(entryNumber)
-                    choice.absoluteEpisode?.takeIf { result.anime.category == "series" && (it != identity.episode || entryNumber.isNotBlank()) }
-                        ?.let { add("Overall episode $it") }
-                    if (choice.released.isNotBlank()) add(choice.released.take(10))
-                }.joinToString(" · ")
-                val label = if (entryNumber.isNotBlank() && EpisodePresentation.future(choice.released))
-                    "${choice.title} · $entryNumber" else choice.title
-                EpisodeRow(identity, label, choice.released, extra, choice.thumbnail)
-            }
-            renderEpisodeRows(destination, items, glass)
-        }
+        fun rows(group: AnimeEpisodeGroup): List<EpisodeRow> = animeEpisodeRows(result, group)
+        fun renderRows(group: AnimeEpisodeGroup, destination: LinearLayout) = renderEpisodeRows(destination, rows(group), glass)
         if (!glass && cameoTv) {
-            tvAnimeEpisodeBrowser = CameoTvAnimeEpisodeBrowser(this, theme, result, selectedSeasons[key],
-                onSeasonChanged = { selectedSeasons[key] = it }, renderEpisodes = ::renderRows)
-                .also { it.mount(container) }
+            tvAnimeShelf(result, container, emptyList(), settle = true)
             return null
         }
         val selector = if (glass) playbackChoiceControl("") { } else button("") { }
@@ -3112,7 +3267,8 @@ class MainActivity : Activity() {
             title = { it.title }, year = { it.year }, artwork = { it.poster.ifBlank { it.background } },
             open = ::openAnimeTitle,
             bind = { slot, item -> bindAnimeCardOptions(slot.view, item, slot::attachedArtwork) },
-            fetch = { offset -> adapt(if (query.isBlank()) anime.popular(type, offset) else anime.search(query, type, offset)) },
+            // Every further page is grouped as the first: each show once, standing for its seasons.
+            fetch = { offset -> adapt(readAnimePage(type, query, offset, phone = true)) },
             changed = { page ->
                 val saved = AnimePage(page.items, page.nextOffset != null, page.nextOffset ?: 0, initial.previousOffset)
                 restoreTvBrowse = { showAnimePage(type, query, skip, saved) }
@@ -3984,6 +4140,32 @@ class MainActivity : Activity() {
     private fun tvSeasonShelf(result: MediaItemData, container: LinearLayout) {
         val seasons = EpisodePresentation.seasons(result.episodes)
         if (seasons.isEmpty()) { container.addView(text("Episode information is currently unavailable.", 14, muted), margin(-1, -2, top = 18)); return }
+        val tabs = seasons.map { season ->
+            val label = if (season == 0) "Specials" else "Season $season"
+            // "Browse episodes" and saved focus look for the chosen season by its tag.
+            ShelfTab(label, "$label, ${result.episodes.count { it.season == season }} episodes", "season:${result.imdbId}",
+                "season-tab:${result.imdbId}:$season", shown = { selectedSeasons[result.imdbId] = season }) { done ->
+                done(result.episodes.filter { it.season == season }.sortedBy { it.episode }.map { episode ->
+                    val identity = PlaybackIdentity(result.imdbId, "series", result.title, episode.season, episode.episode)
+                    EpisodeRow(identity, episode.title, episode.released, episode.released.take(10), episode.thumbnail)
+                })
+            }
+        }
+        tvEpisodeShelf(container, tabs, seasons.indexOf(EpisodePresentation.selectedSeason(result.episodes, selectedSeasons[result.imdbId])))
+    }
+
+    /**
+     * One tab over tvOS's episode row: its label, how it reads aloud, its tags (chosen or not), and how its episodes
+     * arrive (at once, or later for another season of an anime; null when they could not be read).
+     */
+    private class ShelfTab(val label: String, val description: String, val chosenTag: String, val restTag: String,
+        val shown: () -> Unit, val load: ((List<EpisodeRow>?) -> Unit) -> Unit)
+
+    /**
+     * The tabs in one line, and the chosen tab's episodes as a sideways row of cards under them. Moving onto a tab shows
+     * its episodes at once, as tvOS does; OK on it moves to its first episode. TV shows and anime both use it.
+     */
+    private fun tvEpisodeShelf(container: LinearLayout, entries: List<ShelfTab>, initial: Int, settle: Boolean = true) {
         val ui = ConceptUi(this, theme)
         val tabs = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; clipChildren = false; clipToPadding = false }
         val tabRow = CameoTvRowScroll(this).apply {
@@ -3992,10 +4174,11 @@ class MainActivity : Activity() {
             addView(tabs)
         }
         val host = column()
-        val tabViews = linkedMapOf<Int, TextView>()
+        val tabViews = ArrayList<TextView>()
         var shown = -1
-        fun paint(season: Int, view: TextView) {
-            val chosen = season == shown
+        var renders = 0
+        fun paint(index: Int, view: TextView) {
+            val chosen = index == shown
             val focused = view.isFocused
             view.setTextColor(when { focused -> 0xFF1C1C1E.toInt(); chosen -> 0xFFFFFFFF.toInt(); else -> muted })
             view.background = when {
@@ -4004,32 +4187,41 @@ class MainActivity : Activity() {
                 else -> null
             }
         }
-        fun render(season: Int, initial: Boolean) {
-            if (shown == season) return
-            shown = season
-            selectedSeasons[result.imdbId] = season
-            tabViews.forEach { (number, view) ->
-                // "Browse episodes" and saved focus look for the chosen season by this tag.
-                view.tag = if (number == season) "season:${result.imdbId}" else "season-tab:${result.imdbId}:$number"
+        fun render(index: Int, initial: Boolean, again: Boolean = false) {
+            if (shown == index && !again) return
+            shown = index
+            val entry = entries[index]
+            entry.shown()
+            tabViews.forEachIndexed { number, view ->
+                view.tag = if (number == index) entries[number].chosenTag else entries[number].restTag
                 paint(number, view)
             }
+            val token = ++renders
             host.removeAllViews()
-            val episodes = result.episodes.filter { it.season == season }.sortedBy { it.episode }
-            val items = episodes.map { episode ->
-                val identity = PlaybackIdentity(result.imdbId, "series", result.title, episode.season, episode.episode)
-                EpisodeRow(identity, episode.title, episode.released, episode.released.take(10), episode.thumbnail)
+            host.addView(text("Loading ${entry.label}…", 14, muted).apply { tag = "tv:episode-shelf-loading" },
+                margin(-1, dp(120), top = 4))
+            entry.load { items ->
+                if (token != renders) return@load
+                host.removeAllViews()
+                when {
+                    items == null -> host.addView(text("${entry.label} could not be loaded. Select its tab to try again.", 14, muted),
+                        margin(-1, -2, top = 12, bottom = 12))
+                    items.isEmpty() -> host.addView(text("No verified episodes are listed for ${entry.label}.", 14, muted),
+                        margin(-1, -2, top = 12, bottom = 12))
+                    else -> {
+                        renderEpisodeRows(host, items, illustrated = false, shelf = true)
+                        // Up from any episode returns to the tab being shown, as tvOS does.
+                        val chosenTab = tabViews[index].id
+                        (host.findViewWithTag<ViewGroup>("tv:episode-shelf")?.getChildAt(0) as? ViewGroup)?.let { line ->
+                            for (card in 0 until line.childCount) line.getChildAt(card).nextFocusUpId = chosenTab
+                        }
+                    }
+                }
+                if (initial && settle) focusAfterRender(generation)
             }
-            renderEpisodeRows(host, items, illustrated = false, shelf = true)
-            // Up from any episode returns to the season being shown, as tvOS does.
-            val chosenTab = tabViews[season]?.id ?: View.NO_ID
-            (host.findViewWithTag<ViewGroup>("tv:episode-shelf")?.getChildAt(0) as? ViewGroup)?.let { line ->
-                for (index in 0 until line.childCount) line.getChildAt(index).nextFocusUpId = chosenTab
-            }
-            if (initial) focusAfterRender(generation)
         }
-        seasons.forEach { season ->
-            val label = if (season == 0) "Specials" else "Season $season"
-            val tab = text(label, 15, muted, true).apply {
+        entries.forEachIndexed { index, entry ->
+            val tab = text(entry.label, 15, muted, true).apply {
                 gravity = Gravity.CENTER
                 maxLines = 1
                 setPadding(dp(16), 0, dp(16), 0)
@@ -4037,28 +4229,29 @@ class MainActivity : Activity() {
                 isFocusableInTouchMode = true
                 isClickable = true
                 defaultFocusHighlightEnabled = false
-                contentDescription = "$label, ${result.episodes.count { it.season == season }} episodes"
+                contentDescription = entry.description
                 id = View.generateViewId()
                 setOnFocusChangeListener { view, focused ->
-                    if (focused) render(season, initial = false)
-                    paint(season, view as TextView)
+                    if (focused) render(index, initial = false)
+                    paint(index, view as TextView)
                 }
-                // OK on a season moves to its first episode.
-                setOnClickListener { host.findViewWithTag<View>("tv:episode-shelf")?.let { shelf ->
-                    ArrayList<View>().also { shelf.addFocusables(it, View.FOCUS_DOWN) }.firstOrNull()?.requestFocus()
-                } }
+                // OK on a tab moves to its first episode; a pointer's press shows that tab's episodes.
+                setOnClickListener {
+                    val shelf = host.findViewWithTag<View>("tv:episode-shelf")
+                    if (shown != index || shelf == null) render(index, initial = false, again = shelf == null && host.findViewWithTag<View>("tv:episode-shelf-loading") == null)
+                    else ArrayList<View>().also { shelf.addFocusables(it, View.FOCUS_DOWN) }.firstOrNull()?.requestFocus()
+                }
             }
-            tabViews[season] = tab
+            tabViews += tab
             tabs.addView(tab, LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) })
         }
-        val views = tabViews.values.toList()
-        views.forEachIndexed { index, view ->
-            view.nextFocusLeftId = views.getOrNull(index - 1)?.id ?: view.id
-            view.nextFocusRightId = views.getOrNull(index + 1)?.id ?: view.id
+        tabViews.forEachIndexed { index, view ->
+            view.nextFocusLeftId = tabViews.getOrNull(index - 1)?.id ?: view.id
+            view.nextFocusRightId = tabViews.getOrNull(index + 1)?.id ?: view.id
         }
         container.addView(tabRow, margin(-1, -2, top = 14, bottom = 4))
         container.addView(host)
-        render(EpisodePresentation.selectedSeason(result.episodes, selectedSeasons[result.imdbId])!!, initial = true)
+        render(initial.coerceIn(0, entries.lastIndex), initial = true)
     }
 
     private fun renderEpisodeRows(host: LinearLayout, items: List<EpisodeRow>, illustrated: Boolean, shelf: Boolean = false) {
@@ -4409,7 +4602,7 @@ class MainActivity : Activity() {
                     else -> CameoTvSourceComparison.Availability.MAY_TRANSFER
                 }
                 CameoTvSourceComparison.Entry(TvChoiceKeys.source(source), source, availability,
-                    mayPause = CameoDeliverySpeed.tooHeavy(source, delivery)) {
+                    mayPause = CameoDeliverySpeed.tooHeavy(source, delivery) || CameoVideoHardware.device?.plays(source) == false) {
                     if (!source.cached && source.directUrl.isBlank()) {
                         confirm("Add this source to your TorBox account? A transfer may need time to finish.") {
                             resolve(source, identity, accountRevision, download)
@@ -4703,6 +4896,11 @@ class MainActivity : Activity() {
         @Volatile var cancelled = false
     }
     private var automaticStart: AutomaticStart? = null
+    /**
+     * While the player hands over a title to start (another episode, Up Next), the cover is solid black and shows at
+     * once: the screen behind it is not where the viewer was, and the player is only changing what it plays.
+     */
+    private var startCoverOpaque = false
 
     private fun automaticStartAvailable(providerId: String) = when (providerId) {
         "torbox" -> store.has("torbox.token")
@@ -4776,12 +4974,13 @@ class MainActivity : Activity() {
             "Best version up to ${preferences.limit.label}" + if (preferences.englishAudio) "  ·  English audio" else "")
         val cover = FrameLayout(this).apply {
             tag = "cameo:automatic-start"
-            setBackgroundColor(0xE0000000.toInt())
+            setBackgroundColor(if (startCoverOpaque) Color.BLACK else 0xE0000000.toInt())
             isClickable = true
             isFocusable = true
             isFocusableInTouchMode = true
             contentDescription = "Starting ${identity.title}$episode. Select chooses a source instead. Back cancels."
-            setOnClickListener { chooseSourceInstead() }
+            // On the Quest a pinch anywhere would cancel the start: there it takes the cover's own buttons.
+            if (!CameoSpatial.active) setOnClickListener { chooseSourceInstead() }
         }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -4799,13 +4998,20 @@ class MainActivity : Activity() {
         column.addView(text("Best version up to ${preferences.limit.label}$audio", 14, 0xD1FFFFFF.toInt()).apply {
             gravity = Gravity.CENTER
         }, margin(-2, -2, top = 6))
-        column.addView(text("Select to choose a source  ·  Back to cancel", 13, 0x8CFFFFFF.toInt()).apply {
+        if (CameoSpatial.active) {
+            val point = resources.displayMetrics.widthPixels / 1280f
+            val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+            buttons.addView(CameoSpatial.capsuleButton(this, "Choose a Source", point) { chooseSourceInstead() })
+            buttons.addView(CameoSpatial.capsuleButton(this, "Cancel", point) { cancelAutomaticStart() },
+                LinearLayout.LayoutParams(-2, -2).apply { marginStart = (12f * point).roundToInt() })
+            column.addView(buttons, margin(-2, -2, top = 26))
+        } else column.addView(text("Select to choose a source  ·  Back to cancel", 13, 0x8CFFFFFF.toInt()).apply {
             gravity = Gravity.CENTER
         }, margin(-2, -2, top = 26))
         cover.addView(column, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         shellRoot.addView(cover, FrameLayout.LayoutParams(-1, -1))
         cover.requestFocus()
-        if (CameoTvGlassPreferences.motionEnabled(this)) {
+        if (CameoTvGlassPreferences.motionEnabled(this) && !startCoverOpaque) {
             cover.alpha = 0f
             cover.animate().alpha(1f).setDuration(160L).start()
         }
@@ -4820,7 +5026,8 @@ class MainActivity : Activity() {
     private fun phoneStartCover(title: String, detail: String): View {
         val cover = FrameLayout(this).apply {
             tag = "cameo:automatic-start"
-            setBackgroundColor(CameoPhoneKit.OVERLAY)
+            // Black while the player changes episode: the page behind is not where the viewer was.
+            setBackgroundColor(if (startCoverOpaque) Color.BLACK else CameoPhoneKit.OVERLAY)
             isClickable = true
             isFocusable = true
             isFocusableInTouchMode = true
@@ -4862,8 +5069,10 @@ class MainActivity : Activity() {
             setMargins(-shellRoot.paddingLeft, -shellRoot.paddingTop, -shellRoot.paddingRight, -shellRoot.paddingBottom)
         })
         cover.requestFocus()
-        cover.alpha = 0f
-        cover.animate().alpha(1f).setDuration(160L).start()
+        if (!startCoverOpaque) {
+            cover.alpha = 0f
+            cover.animate().alpha(1f).setDuration(160L).start()
+        }
         return cover
     }
 
@@ -5800,6 +6009,7 @@ class MainActivity : Activity() {
     private fun tvSettingsPage(glyph: CameoTvSettingsStage.Glyph) {
         if (!cameoTv || mobileMode || !::shellRoot.isInitialized) return
         tvSettingsStage = true
+        if (CameoSpatial.active) { visionSettingsPage(); return }
         val heading = body.getChildAt(0) as? TextView
         val explanation = if (heading != null && body.childCount > 1) body.getChildAt(1) as? TextView else null
         explanation?.let(body::removeView)
@@ -5820,49 +6030,49 @@ class MainActivity : Activity() {
         CameoTvSettingsStage.install(shellRoot, scroller, anchor, glyph, explanation?.text, ConceptUi(this, theme), activePalette)
     }
 
+    /**
+     * Settings on the Quest, as visionOS lays out a settings page: the title at the top leading edge (Bold 29, the kit's
+     * header), beside the back button when there is one, the page's explanation under it in Callout (15, white at 60%),
+     * and the rows across the window on visionOS's resting platter (tvSettingsRow), with no tvOS icon beside them.
+     */
+    private fun visionSettingsPage() {
+        val point = resources.displayMetrics.widthPixels / 1280f
+        val heading = body.getChildAt(0) as? TextView
+        val explanation = if (heading != null && body.childCount > 1) body.getChildAt(1) as? TextView else null
+        body.setPaddingRelative(0, body.paddingTop, dp(12), body.paddingBottom)
+        heading?.apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            typeface = CameoTvPlayerChrome.typeface(this@MainActivity, 700)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, CameoTvTextStyle.size(29f * point))
+            (layoutParams as? LinearLayout.LayoutParams)?.let { params ->
+                params.bottomMargin = (8f * point).roundToInt()
+                layoutParams = params
+            }
+        }
+        explanation?.apply {
+            typeface = CameoTvPlayerChrome.typeface(this@MainActivity, 400)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, CameoTvTextStyle.size(15f * point))
+            setTextColor(0x99FFFFFF.toInt())
+            (layoutParams as? LinearLayout.LayoutParams)?.let { params ->
+                params.bottomMargin = (16f * point).roundToInt()
+                layoutParams = params
+            }
+        }
+    }
+
     private fun tvSettingsRow(title: String, detail: String?, legacy: String, connected: Boolean,
         into: LinearLayout = body, action: () -> Unit): View {
-        val controls = CameoTvControlStyle(ConceptUi(this, theme), activePalette)
-        val frame = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPaddingRelative(dp(18), 0, dp(16), 0)
-            isFocusable = true
-            isFocusableInTouchMode = true
-            isClickable = true
+        // A row of Apple's tvOS kit list: a 72 point plate, rows 78 points apart, Medium 25 type added to the screen
+        // at rest and black on a white plate under focus. It never grows, so nothing reaches past the page's edge.
+        val ui = ConceptUi(this, theme)
+        val frame = CameoTvKitList.row(ui, title, detail, detailInk = if (connected) activePalette.success else null).apply {
             tag = "action:$legacy"
-            contentDescription = listOfNotNull(title, detail).joinToString(", ")
-            defaultFocusHighlightEnabled = false
-            // tvOS rows rest without a plate and light up white under focus.
-            background = CameoTvSettingsStage.rowSurface(ConceptUi(this@MainActivity, theme))
-            setOnFocusChangeListener { view, focused -> controls.moveFocus(view, focused) }
+            setOnClickListener { try { action() } catch (error: Exception) { showActionFailure(error) } }
+            // visionOS's list rows rest on a soft platter and light up where the pointer rests.
+            if (CameoSpatial.active) background = CameoSpatial.hoverPlate(oval = false,
+                corner = 16f * resources.displayMetrics.widthPixels / 1280f, rest = CameoTvKit.VISION_PLATTER)
         }
-        val quiet = { resting: Int -> android.content.res.ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(0xFF6E6E73.toInt(), resting)) }
-        val label = text(title, 16, ink, true).apply {
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            isDuplicateParentStateEnabled = true
-            setTextColor(controls.labelColors(ink))
-        }
-        frame.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
-        detail?.let {
-            text(it, 13, if (connected) activePalette.success else muted).apply {
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                maxWidth = dp(270)
-                isDuplicateParentStateEnabled = true
-                setTextColor(if (connected) controls.labelColors(activePalette.success) else quiet(muted))
-            }.also { frame.addView(it, margin(-2, -2, right = 14)) }
-        }
-        val arrow = text("›", 20, muted).apply {
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            isDuplicateParentStateEnabled = true
-            setTextColor(quiet(muted))
-        }
-        frame.addView(arrow, margin(-2, -2))
-        frame.setOnClickListener { try { action() } catch (error: Exception) { showActionFailure(error) } }
-        // tvOS rows sit close together; the plate shows only under focus.
-        into.addView(frame, margin(-1, 44, bottom = 4))
+        into.addView(frame, CameoTvKitList.rowParams(ui))
         return frame
     }
 
@@ -6292,8 +6502,11 @@ class MainActivity : Activity() {
 
     private fun section(title: String) {
         if (tvSettingsStage) {
-            body.addView(CameoTvSettingsStage.heading(ConceptUi(this, theme), activePalette, title),
-                margin(-1, -2, top = if (body.childCount <= 1) 4 else 22, bottom = 7).apply { marginStart = dp(18) })
+            // The kit's section header over the kit's list rows.
+            val ui = ConceptUi(this, theme)
+            body.addView(CameoTvKitList.section(ui, title), CameoTvKitList.sectionParams(ui).apply {
+                if (body.childCount <= 1) topMargin = CameoTvKitList.pt(ui, CameoTvKitList.RISE)
+            })
             return
         }
         body.addView(text(title, if (cameoTv) 22 else theme.layout.sectionTitleSizeSp, ink, true),
@@ -6324,9 +6537,10 @@ class MainActivity : Activity() {
     }
     private fun tvPosterPool() = CameoTvCatalogPosterPool(this, theme, ::image, ::cancelImageArtwork)
 
-    private fun card(item: MediaItemData): View =
+    /** A title's tile; [lockup] makes it the kit's Library lockup: its wide picture, 16:9, with 20 point corners. */
+    private fun card(item: MediaItemData, lockup: Boolean = false): View =
         detailTile(item, "media:${item.type}:${item.imdbId.ifBlank { item.title }}",
-            readDetails = { catalog.details(item) }) {
+            readDetails = { catalog.details(item) }, lockup = lockup) {
             details(item, prepared = it)
         }
 
@@ -6335,11 +6549,12 @@ class MainActivity : Activity() {
         key: String,
         caption: String = "",
         readDetails: () -> T,
+        lockup: Boolean = false,
         showDetails: (Result<T>?) -> Unit,
     ): View {
         if (mobileMode || theme.isCameoTv) {
             val screen = if (mobileMode) "mobile" else "tv"
-            return tile(item, caption = caption, artworkOrigin = "$screen:catalog:$key",
+            return tile(item, caption = caption, artworkOrigin = "$screen:catalog:$key", lockup = lockup && cameoTv,
                 bindArtwork = { view, art -> if (cameoTv) bindMediaCardOptions(view, item, art) }) {
                 openCatalogTitle(it, item.title, readDetails, showDetails)
             }
@@ -6363,12 +6578,14 @@ class MainActivity : Activity() {
         progress: Double? = null,
         caption: String = "",
         artworkOrigin: String? = null,
+        lockup: Boolean = false,
         bindArtwork: ((View, ImageView) -> Unit)? = null,
         action: (ImageView) -> Unit,
     ): View {
         val shape = theme.layout.cards
         val television = cameoTv
-        val radius = if (television) 12 else theme.layout.cornerRadiusDp
+        // The kit's Library lockup has 20 point corners (10 of Cameo's units).
+        val radius = if (lockup) 10 else if (television) 12 else theme.layout.cornerRadiusDp
         val captionHeight = if (television) if (caption.isBlank() && item.year.isBlank()) 31 else 43 else 0
         val frame = FrameLayout(this).apply {
             if (!television) background = rounded(panel, radius)
@@ -6384,8 +6601,14 @@ class MainActivity : Activity() {
             setTag(R.id.cameo_artwork_origin, artworkOrigin)
         }
         artFrame.addView(art, FrameLayout.LayoutParams(-1, -1))
-        image(art, catalogArtwork(item, shape))
+        image(art, if (lockup) item.background.ifBlank { catalogArtwork(item, shape) } else catalogArtwork(item, shape))
+        // The kit's lockup: an inner hairline of white at 16%, half a point wide.
+        if (lockup) artFrame.foreground = GradientDrawable().apply {
+            cornerRadius = dp(radius).toFloat()
+            setStroke((dp(1) / 4f).roundToInt().coerceAtLeast(1), CameoTvKit.PICTURE_EDGE)
+        }
         val secondary = caption.ifBlank { item.year }
+        var captions: View? = null
         if (television) {
             val focusGutter = dp(5)
             frame.addView(artFrame, FrameLayout.LayoutParams(-1, -1).apply {
@@ -6401,6 +6624,7 @@ class MainActivity : Activity() {
                 ellipsize = TextUtils.TruncateAt.END
             }, margin(-1, -2, top = 3))
             frame.addView(labels, FrameLayout.LayoutParams(-1, dp(captionHeight), Gravity.BOTTOM))
+            captions = labels
         } else {
             artFrame.addView(View(this).apply { background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
                 intArrayOf(0xE8000000.toInt(), 0x08000000, Color.TRANSPARENT)) }, FrameLayout.LayoutParams(-1, -1))
@@ -6434,9 +6658,16 @@ class MainActivity : Activity() {
             frame.contentDescription = "${frame.contentDescription}, watched"
         }
         if (television) {
-            val depth = CameoTvPosterDepth(artFrame, radius)
+            // The kit's focused Library lockup: 50 points wider (370 x 208 from 320 x 180) on its shadow, no bright
+            // edge, the caption stepping down under it. At the screen's right margin it grows inward.
+            val depth = if (lockup) CameoTvPosterDepth(artFrame, radius, growth = 25).also { it.follower = captions }
+                else CameoTvPosterDepth(artFrame, radius)
             frame.setOnFocusChangeListener { view, focused ->
                 view.translationZ = if (focused) dp(4).toFloat() else 0f
+                if (lockup && focused) {
+                    val place = IntArray(2).also(view::getLocationOnScreen)
+                    depth.lean = if (place[0] + view.width > resources.displayMetrics.widthPixels - dp(60)) -1 else 0
+                }
                 depth.focus(focused)
             }
         } else {
@@ -6538,9 +6769,11 @@ class MainActivity : Activity() {
                             (decoded.height * ratio).toInt().coerceAtLeast(1), true).also { if (it !== decoded) decoded.recycle() }
                     }
                 }
-                if (bitmap != null) {
+                // A cast photo is cut square around the face, so a round frame never keeps a tall picture's middle.
+                val shown = bitmap?.let { decoded -> if (CameoPortraitCrop.isPortrait(address)) CameoPortraitCrop.square(decoded) else decoded }
+                if (shown != null) {
                     if (Thread.currentThread().isInterrupted || televisionEdge > 0 && requestedPage != generation) return@submit
-                    val ready = if (televisionEdge > 0) gpuReady(bitmap, glassSample = (largeArtwork || view.id == R.id.cameo_detail_artwork) && view !is CameoArtworkTarget) else bitmap
+                    val ready = if (televisionEdge > 0) gpuReady(shown, glassSample = (largeArtwork || view.id == R.id.cameo_detail_artwork) && view !is CameoArtworkTarget) else shown
                     bitmapCache.put(cacheKey, ready)
                     runOnUiThread {
                         if (!isDestroyed && view.getTag(R.id.cameo_artwork_request) == address) view.setImageBitmap(ready)
@@ -6676,6 +6909,13 @@ class MainActivity : Activity() {
             clipToPadding = false
         }
         body.addView(pane, margin(-1, -2))
+        // The kit's Library starts the collection level with the list's first row: 160 points down the screen.
+        run {
+            val ui = ConceptUi(this, theme)
+            val above = ((scroller.layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin ?: 0) + body.paddingTop
+            (pane.layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin =
+                (CameoTvKitList.pt(ui, CameoTvLibrarySidebar.PANE_TOP_POINTS) - above).coerceAtLeast(0)
+        }
         val sections = listOf("recent" to "Recently Added", "movies" to "Movies", "shows" to "TV Shows",
             "downloads" to "Downloads", "playlists" to "Playlists", "more" to "More")
         if (sections.none { it.first == tvLibrarySection }) tvLibrarySection = "recent"
@@ -6704,22 +6944,41 @@ class MainActivity : Activity() {
         val saved = watchlist.filter { it.identity?.catalogNamespace.isNullOrBlank() }.mapNotNull { it.media }.asReversed()
         val ui = ConceptUi(this, theme)
         fun count(size: Int, one: String, many: String) = if (size == 1) "1 $one" else "$size $many"
+        // The kit's Library has no heading over the collection: the list beside it says which one it is.
+        // The collection is still named for screen readers.
         fun heading(title: String, detail: String = "") {
-            pane.addView(text(title, 28, ink, true).apply {
-                if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
-            }, margin(-1, -2, bottom = if (detail.isBlank()) 18 else 4))
-            if (detail.isNotBlank()) pane.addView(text(detail, 14, muted), margin(-1, -2, bottom = 18))
+            pane.contentDescription = listOf(title, detail).filter(String::isNotBlank).joinToString(", ")
         }
-        fun group(title: String) = pane.addView(CameoTvSettingsStage.heading(ui, activePalette, title),
-            margin(-1, -2, top = if (pane.childCount <= 2) 0 else 18, bottom = 7).apply { marginStart = dp(16) })
-        fun empty(message: String) = pane.addView(text(message, 16, muted).apply { maxLines = 4 },
-            margin(-1, -2, top = 4, bottom = 14))
+        // The kit's section header: Bold 23 white at 30% added, its first one level with the list's first row.
+        fun group(title: String) = pane.addView(CameoTvKitList.section(ui, title), CameoTvKitList.sectionParams(ui).apply {
+            if (pane.childCount == 0) topMargin = 0
+        })
+        // A note where a collection is empty: the kit's Medium 25 at half strength, level with the rows' labels.
+        fun empty(message: String) = pane.addView(CameoTvKitList.Label(this, CameoTvKit.TEXT_SECONDARY).apply {
+            isDuplicateParentStateEnabled = false
+            text = message
+            CameoTvKitList.type(ui, this, CameoTvKitList.LABEL, CameoTvKitList.LINE)
+            maxLines = 4
+            tag = "library:empty"
+        }, LinearLayout.LayoutParams(-1, -2).apply {
+            marginStart = CameoTvKitList.pt(ui, CameoTvKitList.SECTION_X - CameoTvKitList.INSET)
+            bottomMargin = CameoTvKitList.pt(ui, CameoTvKitList.CELL - CameoTvKitList.LINE)
+        })
         fun row(label: String, detail: String? = null, action: () -> Unit) =
             tvSettingsRow(label, detail, "library:$label", false, into = pane, action = action)
+        // The kit's Library: four 320 x 180 pictures across the 1400 points beside the list, 40 apart, rows 284
+        // apart. Each tile carries 10 points of room around its picture for focus, so the grid stands 10 points
+        // wider on each side and its tiles 20 apart.
         fun grid(items: List<MediaItemData>) {
-            val grid = CameoTvCatalogGrid(this, columns = 4)
-            items.forEach { item -> grid.addTile(card(item), if (item.year.isBlank()) 31 else 43) }
-            pane.addView(grid, margin(-1, -2))
+            val room = dp(5)
+            val grid = CameoTvCatalogGrid(this, columns = 4, gapUnits = 10, rowGapUnits = 4,
+                pictureHeight = { width -> ((width - room * 2) * 9f / 16f).roundToInt() + room })
+            items.forEach { item -> grid.addTile(card(item, lockup = true), if (item.year.isBlank()) 31 else 43) }
+            pane.addView(grid, LinearLayout.LayoutParams(-1, -2).apply {
+                marginStart = -room
+                marginEnd = -room
+                topMargin = -room
+            })
         }
         fun titles(title: String, items: List<MediaItemData>, emptyText: String) {
             heading(title, if (items.isEmpty()) "" else count(items.size, "title", "titles"))
@@ -7283,12 +7542,25 @@ class MainActivity : Activity() {
     }
 
     private fun openLocalFiles(playlist: String?=null) {
+        // A TV has no Android document picker: Cameo's own picker reads its storage and USB drives.
+        if (cameoTv) {
+            CameoTvFileBrowser(this, theme, CameoTvFileBrowser.Mode.VIDEOS, "Open Video Files", accepts = CameoTvFileBrowser::isVideo) { uris ->
+                if (uris.isNotEmpty()) importSelection(uris, false, playlist)
+            }.show()
+            return
+        }
         pendingPlaylistImport=playlist
         val intent=Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type="video/*";addCategory(Intent.CATEGORY_OPENABLE)
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) }
         try { startActivityForResult(intent,2101) } catch(_:android.content.ActivityNotFoundException){pendingPlaylistImport=null;toast("No document picker is available. Install a compatible file provider.")}
     }
     private fun openLocalFolder() {
+        if (cameoTv) {
+            CameoTvFileBrowser(this, theme, CameoTvFileBrowser.Mode.FOLDER, "Import a Folder") { uris ->
+                if (uris.isNotEmpty()) importSelection(uris, true, null)
+            }.show()
+            return
+        }
         try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),2102) }
         catch(_:android.content.ActivityNotFoundException){toast("This device has no folder picker. Use Open video files instead.")}
     }
@@ -7333,10 +7605,7 @@ class MainActivity : Activity() {
             }}catch(_:SecurityException){/* Some providers offer only a session grant. */}
             if(save!=null)save(uri)else toast("The save request was interrupted. Choose Download or Export again.")
         };return}
-        if(requestCode==2104){if(resultCode==RESULT_OK)data?.data?.let{uri->load(generation,{CameoNzb.parse(this,uri)}){files->
-            if(files.isEmpty())toast("This NZB contains no supported files")else CameoPanels.builder(this, theme).setTitle("Choose the exact NZB file")
-                .setItems(files.map{"${it.name} · ${it.estimatedBytes/1_000_000} MB"}.toTypedArray()){_,index->saveNzb(files[index])}.setNegativeButton("Cancel",null).show()
-        }};return}
+        if(requestCode==2104){if(resultCode==RESULT_OK)data?.data?.let(::readNzb);return}
         if(requestCode !in setOf(2101,2102))return
         val playlist=pendingPlaylistImport;pendingPlaylistImport=null
         if(resultCode!=RESULT_OK||data==null)return
@@ -7471,7 +7740,13 @@ class MainActivity : Activity() {
         }
     }
     private fun saveDocument(name:String,mime:String,save:(Uri)->Unit) {
-        if(pendingSave!=null){toast("Finish the open save dialog first");return};pendingSave=save
+        if(pendingSave!=null){toast("Finish the open save dialog first");return}
+        if (cameoTv) {
+            val safe = name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            CameoTvFileBrowser(this, theme, CameoTvFileBrowser.Mode.SAVE, "Save", saveName = safe) { uris -> uris.firstOrNull()?.let(save) }.show()
+            return
+        }
+        pendingSave=save
         try{startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type=mime;addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,name.replace(Regex("[\\\\/:*?\"<>|]"),"_"));addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)},2103)}
         catch(_:android.content.ActivityNotFoundException){pendingSave=null;toast("This device has no save-document provider.")}
     }
@@ -7496,8 +7771,21 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun readNzb(uri: Uri) {
+        load(generation,{CameoNzb.parse(this,uri)}){files->
+            if(files.isEmpty())toast("This NZB contains no supported files")else CameoPanels.builder(this, theme).setTitle("Choose the exact NZB file")
+                .setItems(files.map{"${it.name} · ${it.estimatedBytes/1_000_000} MB"}.toTypedArray()){_,index->saveNzb(files[index])}.setNegativeButton("Cancel",null).show()
+        }
+    }
+
     private fun importNzb() {
         if(!providers.connected("easynews")){toast("Connect your own Easynews account first");navigate{providerSettings("easynews")};return}
+        if (cameoTv) {
+            CameoTvFileBrowser(this, theme, CameoTvFileBrowser.Mode.FILE, "Import an NZB", accepts = { it.extension.equals("nzb", true) }) { uris ->
+                uris.firstOrNull()?.let(::readNzb)
+            }.show()
+            return
+        }
         try{startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},2104)}
         catch(_:android.content.ActivityNotFoundException){toast("This device has no document picker.")}
     }
@@ -7629,11 +7917,29 @@ class MainActivity : Activity() {
             setPaddingRelative(dp(16), dp(5), dp(16), dp(5))
             defaultFocusHighlightEnabled = false
             background = if (tvSettingsStage) CameoTvSettingsStage.rowSurface(ConceptUi(this@MainActivity, theme)) else controls.buttonSurface(14)
-            if (tvSettingsStage) setPaddingRelative(dp(18), dp(5), dp(16), dp(5))
             setTextColor(controls.labelColors(ink))
+            if (tvSettingsStage) {
+                // A row of the kit's list: Medium 25 white at 50% added to the screen, black on the lit plate.
+                val ui = ConceptUi(this@MainActivity, theme)
+                CameoTvKitList.type(ui, this, CameoTvKitList.LABEL, CameoTvKitList.LINE)
+                minHeight = CameoTvKitList.pt(ui, CameoTvKitList.PLATE)
+                setPaddingRelative(CameoTvKitList.pt(ui, CameoTvKitList.SECTION_X - CameoTvKitList.INSET), 0,
+                    CameoTvKitList.pt(ui, CameoTvKitList.END), 0)
+                setTextColor(android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
+                    intArrayOf(CameoTvKit.INK, CameoTvKit.TEXT_SECONDARY)))
+                if (android.os.Build.VERSION.SDK_INT >= 29) paint.blendMode = android.graphics.BlendMode.PLUS
+            }
             setOnFocusChangeListener { view, focused ->
+                // A settings row is a row of the kit's list: its plate lights without growing.
+                if (tvSettingsStage) {
+                    if (android.os.Build.VERSION.SDK_INT >= 29) {
+                        (view as TextView).paint.blendMode = if (focused) null else android.graphics.BlendMode.PLUS
+                        view.invalidate()
+                    }
+                    return@setOnFocusChangeListener
+                }
                 // A button at the page's left edge grows away from it: the page cuts whatever passes its side.
-                if (!tvSettingsStage && view.left <= dp(2)) { view.pivotX = 0f; view.pivotY = view.height / 2f }
+                if (view.left <= dp(2)) { view.pivotX = 0f; view.pivotY = view.height / 2f }
                 controls.moveFocus(view, focused)
             }
             ellipsize = TextUtils.TruncateAt.END

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Quest's play glyph (visionOS's filled play, 27 x 30 points in the kit's video bar). Replaces Media3's own. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="27dp" android:height="30dp" android:viewportWidth="27" android:viewportHeight="30">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M3,3.4 Q3,0.9 5.2,2.2 L25.3,13.2 Q27.3,14.4 25.3,15.6 L5.2,27.8 Q3,29.1 3,26.6 Z" />
+</vector>

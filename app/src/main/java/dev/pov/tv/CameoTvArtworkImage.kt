@@ -13,6 +13,14 @@ import android.widget.ImageView
 internal open class CameoTvArtworkImage(context: Context) : ImageView(context) {
     init { scaleType = ScaleType.CENTER_CROP }
 
+    /** Told each time the picture changes (Home's blurred lower part follows the featured artwork). */
+    var onArtwork: ((android.graphics.drawable.Drawable?) -> Unit)? = null
+
+    override fun setImageDrawable(drawable: android.graphics.drawable.Drawable?) {
+        super.setImageDrawable(drawable)
+        onArtwork?.invoke(drawable)
+    }
+
     override fun requestLayout() {
         val params = layoutParams
         if (isLaidOut && !isInLayout && params != null &&

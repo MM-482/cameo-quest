@@ -279,6 +279,7 @@ internal class CameoTvInsightPanel(private val activity: Activity) {
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                     val sample = Integer.highestOneBit((minOf(bounds.outWidth, bounds.outHeight) / edge).coerceAtLeast(1))
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                        ?.let(CameoPortraitCrop::square)
                 } finally { connection.disconnect() }
             }.getOrNull() ?: return@submit
             pictures.put(address, picture)

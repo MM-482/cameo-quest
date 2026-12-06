@@ -21,7 +21,9 @@ import dev.pov.tv.data.MediaItemData
 import kotlin.math.roundToInt
 
 internal object CameoDevice {
-    fun isTelevision(context: Context) = (context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION ||
+    // The Quest build shows Cameo's ten-foot design in its window (a remote-style, focus-led layout).
+    fun isTelevision(context: Context) = BuildConfig.BUILD_TYPE == "quest" ||
+        (context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION ||
         (context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)
         ?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
         (!context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN) &&

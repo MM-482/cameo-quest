@@ -1,66 +1,71 @@
-# Cameo for Android
+<p align="center">
+  <img src="docs/quest/icon.png" width="128" alt="Cameo icon: a gold C with a play triangle on a dark square">
+</p>
 
-Standalone app made by Mark Mateo. Based on the original POV Kodi add-on. [kodifitzwell's POV project](https://github.com/kodifitzwell/repo)
+<h1 align="center">Cameo for Meta Quest 3</h1>
 
-Cameo brings POV to Android TV, phones, foldables and tablets as a standalone app. **0.4.5** (version code 13) brings a tvOS-inspired remote interface to Android TV and an iOS and iPadOS 27-inspired touch interface to phones and foldables. One APK runs on compatible Android 8.0 and later devices.
+<p align="center">
+  Movies, shows and anime in a window inspired by visionOS: glass, ornaments, a dark room and a curved cinema screen.
+</p>
 
-Bring your own media, compatible add-ons and optional service accounts. Cameo supplies no media, subscriptions or account credentials.
+<p align="center">
+  <a href="https://github.com/MM-482/cameo-quest/releases/latest/download/Cameo-Quest3.apk"><img src="https://img.shields.io/badge/Download-Cameo%20for%20Quest%203-1F1F22?style=for-the-badge&logo=meta&logoColor=white&labelColor=0A0A0C" height="56" alt="Download Cameo for Quest 3"></a>
+</p>
 
-[GitHub releases](https://github.com/MM-482/cameo-android/releases) � [Install and update](docs/INSTALL_0.4.5.md) � [0.4.5 release notes](docs/RELEASE_NOTES_0.4.5.md) � [Validation](docs/AUDIT_0.4.5.md) � [Privacy](docs/PRIVACY.md)
+<p align="center">
+  <a href="#install-in-four-steps">Install</a> ·
+  <a href="https://github.com/MM-482/cameo-quest/releases/latest">Release notes</a> ·
+  <a href="#build-from-source">Build from source</a> ·
+  <a href="docs/PRIVACY.md">Privacy</a> ·
+  <a href="https://github.com/MM-482/cameo-android">Cameo for Android TV and phones</a>
+</p>
 
-## The 0.4.5 design
+<p align="center">
+  <img src="docs/quest/quest-home-tabs-open.jpg" width="820" alt="Cameo's Home in a rounded glass window, with the tab bar open beside it">
+</p>
 
-| Movies on Hisense Android TV | The Mosquito Bowl on Galaxy Z Fold |
+Cameo is a standalone app by Mark Mateo, based on the original POV Kodi add-on ([kodifitzwell's POV project](https://github.com/kodifitzwell/repo)). This is its Meta Quest version: the same library, sources and player, set in your room as a visionOS window. Bring your own media, compatible add-ons and service accounts; Cameo supplies no media, subscriptions or account credentials.
+
+## In the headset
+
+| The title page | The player and its episodes |
 | --- | --- |
-| <a href="https://github.com/user-attachments/assets/2cade2c4-6171-45ae-881d-7680740e551a"><img src="https://github.com/user-attachments/assets/2cade2c4-6171-45ae-881d-7680740e551a" width="510" alt="Hisense Movies catalog with The Mosquito Bowl, The Odyssey and more 2026 movie posters"></a> | <a href="https://github.com/user-attachments/assets/900cd7ce-b124-49d9-bedf-9e9166b4a3ef"><img src="https://github.com/user-attachments/assets/900cd7ce-b124-49d9-bedf-9e9166b4a3ef" width="210" alt="The Mosquito Bowl film detail and glass actions on the Galaxy Z Fold cover display"></a> |
+| <img src="docs/quest/quest-title.jpg" width="400" alt="A title page with Play, Browse Episodes, add and more buttons"> | <img src="docs/quest/quest-player-episodes.jpg" width="400" alt="The video bar with the episodes panel open above it"> |
 
-**Movies on the unfolded display**
+- **A window you can place.** A rounded glass window at eye height. Hold the bar under it to move it, drag its corners to resize it, and point at the bar to see Cameo's name. The tab bar stands beside the window and opens out when you point at it.
+- **Dark room from the start.** Everything around the window goes black the moment Cameo opens. The switches beside the window bring the room back or bend the screen into a **curved** cinema screen, and Cameo remembers both choices.
+- **Theater.** One press grows the window into a 2.8 metre screen where it stands and keeps the room dark.
+- **A visionOS-style player.** A glass video bar with 15-second skips, a scrubber, subtitles and audio. Episodes and chapters open in glass panels, the cast appears when you pause, and **Up Next** offers Play or Stop at the end of an episode. A press on the picture shows or hides the controls.
+- **Smooth and sharp.** Cameo asks the Quest 3 for 120 Hz. 4K plays on the headset's own HEVC, AV1 and H.264 decoders, and Play prefers versions your connection can keep up with.
+- **All of Cameo.** Movies, shows and anime (every season of a show as tabs, as on TV), search by title or person, your library and playlists, Stremio add-ons, debrid services, Plex, Jellyfin and Emby, and Trakt, MDBList and Simkl.
 
-<a href="https://github.com/user-attachments/assets/356d4428-2bd3-489c-8b1e-f7c4a0b90c2b"><img src="https://github.com/user-attachments/assets/356d4428-2bd3-489c-8b1e-f7c4a0b90c2b" width="720" alt="Unfolded Movies catalog with The Mosquito Bowl, The Odyssey and other 2026 film posters"></a>
+## Install in four steps
 
-[See all 24 images on GitHub](https://github.com/MM-482/cameo-android/releases/tag/v0.4.5#galaxy-z-fold-screenshots) · [Cast and crew](https://github.com/MM-482/cameo-android/releases/tag/v0.4.5#cast-and-crew) · [Hisense Android TV](https://github.com/MM-482/cameo-android/releases/tag/v0.4.5#hisense-android-tv-screenshots) · [Design gallery](docs/DESIGN_0.4.5.md)
+1. **Turn on Developer Mode.** In the Meta Horizon app on your phone: *Devices*, your headset, *Headset settings*, *Developer Mode*. Meta asks for a free developer organization the first time.
+2. **Download** [`Cameo-Quest3.apk`](https://github.com/MM-482/cameo-quest/releases/latest/download/Cameo-Quest3.apk) on your computer.
+3. **Install it** with [SideQuest](https://sidequestvr.com/) (drag the APK onto it) or with adb while the headset is connected:
+   ```
+   adb install -r Cameo-Quest3.apk
+   ```
+4. **Open it** in the headset: *Library*, then the *Unknown Sources* filter, then **Cameo**.
 
-## Android TV
+To update, install the newer APK the same way. Your sign-ins, library and settings stay.
 
-A centered glass tab bar, artwork that follows remote focus and season tabs give browsing a tvOS feel. The player puts D-pad transport, scrub previews, track menus, scene browsing and Up Next on the timeline. Quick settings, the Library sidebar, profiles and a full-screen keyboard keep common tasks accessible from the remote. TV Search can also accept text from your phone's browser on the same local network.
-
-TV appearances include After Hours, Print Edition, Signal, Marquee and Stillwater. Glass and Motion adds Clear, Frosted and High Contrast materials, reduced motion, navigation sounds and text controls.
-
-## Phones and foldables
-
-The touch interface uses one dark appearance with blue actions, an edge-to-edge featured carousel and glass tab bars. Swipe between browsing pages and each page keeps its poster rows within its own edges. The tab selection takes on a lens effect on supported Android versions. Search has a dedicated button. As the screen opens, more posters fit across the grid. In a wide, landscape window, the navigation bar moves to the side.
-
-Pull down at the top of a title page and the artwork stretches behind the status bar, then settles back when you release. Press Back to return from Settings to where you opened it, or from a browsing destination to Home. On Home, removing a Continue Watching poster closes the gap in that row. The row and heading collapse when you remove the last poster, and your resume point stays available.
-
-## What you can do
-
-- Browse movies, shows and anime, search by title or person, and save titles or follow releases. On phones and foldables, the Anime grid groups seasons under one show and keeps Series, Movies and Specials ready as their posters load. Recaps appear under Specials on TV and mobile.
-- Explore billed cast, character names and directors where the catalog provides them. Matched Wikidata entries open filmographies. **Photo credits** identifies headshots from TMDb and shows the creator, source and license for available Wikimedia Commons portraits.
-- Add local files and folders, open a stream URL, install compatible Stremio add-ons, and connect Plex, Jellyfin, Emby or WebDAV.
-- Connect TorBox, Real-Debrid, AllDebrid, Premiumize, Offcloud, Debrid-Link, put.io, Easynews or eligible Seedr plans. Switch saved playback accounts where supported.
-- Pick a source and file, or let Cameo rank a ready version. Play through Media3 or embedded LibVLC with track selection, subtitles, speed, a sleep timer and resumable playback. Cast through VLC or use picture-in-picture where supported.
-- Manage a watchlist, named playlists, explicit file downloads, a release calendar and personal channels. Link Trakt, MDBList or Simkl for supported list and tracking actions, and AniList, MyAnimeList or Kitsu for anime lists.
-- Set up household viewing profiles and approved titles for children, pair two devices for local library sync, or sync playback timing with one guest through Watch Together.
-
-See the [0.4.5 release notes](docs/RELEASE_NOTES_0.4.5.md) for the complete feature list and [setup](docs/INSTALL_0.4.5.md) for service and device requirements.
+**Needs:** Meta Quest 3 or 3S with Horizon OS v69 or later (built for Quest 2 and Pro as well, tested on Quest 3).
 
 ## Build from source
 
-From the project directory in PowerShell on Windows, run:
+From the project folder in PowerShell on Windows:
 
 ```powershell
 .\scripts\bootstrap.ps1
-.\scripts\build.ps1
+.\scripts\build.ps1 -Tasks assembleQuest, testQuestUnitTest
 ```
 
-The default build assembles a debug APK, runs unit tests and runs Android lint. Use the `assembleDistribution` Gradle task to build the universal, non-debuggable variant. Android in-place updates require the same signing identity as the installed app. The versioned source archive accompanies the published APK, and the LibVLC companion contains the native source inputs and build instructions. [LibVLC provenance and rebuilding](docs/LIBVLC.md)
+The Quest build type (`quest`) adds the Meta Spatial SDK and the code in `app/src/quest`. The other build types make Cameo for Android TV, phones and foldables, as in [cameo-android](https://github.com/MM-482/cameo-android). Android only updates an installed app from an APK signed with the same key.
 
 ## Credits and licenses
 
-Cameo's Android source is distributed under GNU GPL version 3. Original POV assets retain their upstream credit. Cameo includes VideoLAN LibVLC, AndroidX Media3, ZXing, and the Inter, Instrument Serif and Cormorant Garamond font families. [License](LICENSE) � [Application notices](app/src/main/assets/NOTICE.txt) � [Font notices](app/src/main/assets/FONT_NOTICES.md)
+Cameo's source is distributed under the [GNU GPL version 3](LICENSE). Original POV assets keep their upstream credit. Cameo includes VideoLAN LibVLC, AndroidX Media3, ZXing and the Inter, Instrument Serif and Cormorant Garamond fonts ([application notices](app/src/main/assets/NOTICE.txt), [font notices](app/src/main/assets/FONT_NOTICES.md)). The Quest build uses the Meta Spatial SDK under Meta's own SDK license; Gradle downloads it, and it is not part of this repository.
 
-> This product uses the TMDb API but is not endorsed or certified by TMDb.
-
-Cameo uses TMDb image links supplied by Cinemeta. [TMDb](https://www.themoviedb.org/)
-
-Cameo is an independent project and is not affiliated with, endorsed by or sponsored by Apple Inc. Apple, Apple TV, tvOS, iOS, iPadOS and Liquid Glass are Apple trademarks.
+The design is inspired by Apple's visionOS. Cameo is not affiliated with or endorsed by Apple or Meta. The pictures on this page are drawn from sample data on a computer.

@@ -26,8 +26,9 @@ internal class CameoPlayerUpNext(private val parent: FrameLayout, private val te
         ellipsize = TextUtils.TruncateAt.END
         if (television) { kit(29f, 38f, 500); gravity = Gravity.CENTER_HORIZONTAL }
     }
-    private val continueButton = button("Choose sources", true)
-    private val stayButton = button("Keep watching", false)
+    // tvOS's post-play offers Play; the other choice stops watching. Back only dismisses the card.
+    private val continueButton = button("Play", true)
+    private val stayButton = button("Stop", false)
     private val card = LinearLayout(parent.context).apply {
         tag = "cameo_player_up_next"
         orientation = LinearLayout.VERTICAL
@@ -79,12 +80,12 @@ internal class CameoPlayerUpNext(private val parent: FrameLayout, private val te
     fun focus(): Boolean = showing && continueButton.requestFocus()
     fun moveFocus(left: Boolean) = (if (left) continueButton else stayButton).requestFocus()
 
-    fun show(next: PlaybackIdentity, onContinue: () -> Unit, onStay: () -> Unit) {
+    fun show(next: PlaybackIdentity, onContinue: () -> Unit, onStop: () -> Unit) {
         if (showing) return
         heading.text = if (next.type == "series") "Up next · S" + next.season + " E" + next.episode else "Up next · Recommended film"
         title.text = next.title
         continueButton.setOnClickListener { onContinue() }
-        stayButton.setOnClickListener { onStay() }
+        stayButton.setOnClickListener { onStop() }
         card.visibility = View.VISIBLE
         if (ValueAnimator.areAnimatorsEnabled()) {
             card.alpha = 0f
@@ -111,7 +112,8 @@ internal class CameoPlayerUpNext(private val parent: FrameLayout, private val te
         id = View.generateViewId()
         text = value
         gravity = Gravity.CENTER
-        isFocusableInTouchMode = television
+        // On the Quest one pinch presses the button (a first press would only focus it), and the pointer lights it.
+        isFocusableInTouchMode = television && !CameoSpatial.active
         isFocusable = true
         defaultFocusHighlightEnabled = false
         if (television) {
@@ -121,10 +123,11 @@ internal class CameoPlayerUpNext(private val parent: FrameLayout, private val te
             fun plate(color: Int) = GradientDrawable().apply { cornerRadius = pt(12f).toFloat(); setColor(color) }
             background = StateListDrawable().apply {
                 addState(intArrayOf(android.R.attr.state_focused), plate(CameoTvKit.PLATE))
+                addState(intArrayOf(android.R.attr.state_hovered), plate(CameoTvKit.PLATE))
                 addState(intArrayOf(), plate(0x80000000.toInt()))
             }
-            setTextColor(ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
-                intArrayOf(CameoTvKit.INK, CameoTvKit.TEXT)))
+            setTextColor(ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_hovered), intArrayOf()),
+                intArrayOf(CameoTvKit.INK, CameoTvKit.INK, CameoTvKit.TEXT)))
             setOnFocusChangeListener { view, focused ->
                 val zoom = if (focused) 472.6f / 455f else 1f
                 view.animate().cancel()

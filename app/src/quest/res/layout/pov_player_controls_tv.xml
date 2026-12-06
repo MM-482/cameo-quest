@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Quest's player controls: the visionOS kit's video bottom bar (1008 x 200 points, glass, 54 point corners) at
+     the foot of Cameo's window. A kit point is 0.75 dp here (the 1280 point window is 960 dp wide).
+     Row one (76 points): leave for browsing, the title plate (806 x 76, 18 point corners) with the episode line as the
+     kit's outlined chip and the episodes / chapters list, then sound. Row two (54 points): back 15, play, ahead 15,
+     the scrubber with the time on either side, then subtitles and options.
+     Every id of the television layout is kept, so the player's code finds what it drives; the television parts the
+     bar has no place for stay hidden. CameoTvPlayerChrome styles this layout when CameoSpatial.active. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/pov_controller_root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:clipChildren="false" android:clipToPadding="false">
+
+    <Button android:id="@+id/pov_skip_chapter" android:layout_width="wrap_content" android:layout_height="33dp"
+        android:layout_gravity="bottom|end" android:layout_marginEnd="24dp" android:layout_marginBottom="189dp"
+        android:visibility="gone" />
+
+    <LinearLayout android:id="@+id/pov_bottom_scrim" android:tag="pov_unified_controls"
+        android:layout_width="756dp" android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal" android:layout_marginBottom="27dp"
+        android:orientation="vertical" android:paddingStart="22.5dp" android:paddingEnd="22.5dp"
+        android:paddingTop="15dp" android:paddingBottom="15dp"
+        android:clipChildren="false" android:clipToPadding="false">
+
+        <LinearLayout android:id="@+id/cameo_player_tv_heading" android:layout_width="match_parent"
+            android:layout_height="57dp" android:orientation="horizontal" android:gravity="center_vertical"
+            android:clipChildren="false" android:clipToPadding="false">
+            <ImageButton android:id="@+id/pov_browse" android:layout_width="28.5dp" android:layout_height="28.5dp"
+                android:contentDescription="Browse while playing" android:src="@drawable/cameo_vision_collapse" />
+            <FrameLayout android:tag="cameo-vision:title" android:layout_width="0dp" android:layout_height="57dp"
+                android:layout_weight="1" android:layout_marginStart="22.5dp" android:layout_marginEnd="22.5dp"
+                android:clipChildren="false" android:clipToPadding="false">
+                <TextView android:id="@+id/cameo_player_context" android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" android:layout_gravity="start|center_vertical"
+                    android:layout_marginStart="15dp" android:visibility="gone" android:textColor="#FFFFFFFF"
+                    android:includeFontPadding="false" android:maxLines="1" android:ellipsize="end" />
+                <TextView android:id="@+id/pov_playback_title" android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" android:layout_gravity="center"
+                    android:layout_marginStart="105dp" android:layout_marginEnd="105dp" android:text="Now playing"
+                    android:textColor="#FFFFFFFF" android:includeFontPadding="false" android:maxLines="1"
+                    android:ellipsize="end" />
+                <LinearLayout android:id="@+id/pov_buffering_status" android:layout_width="wrap_content"
+                    android:layout_height="27dp" android:layout_gravity="end|center_vertical"
+                    android:layout_marginEnd="48dp" android:orientation="horizontal" android:gravity="center_vertical"
+                    android:visibility="gone">
+                    <ProgressBar android:id="@+id/pov_loading_spinner" style="?android:attr/progressBarStyleSmall"
+                        android:layout_width="12dp" android:layout_height="12dp" android:indeterminate="true" />
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp" android:text="Loading…" android:textSize="11sp"
+                        android:textColor="#99FFFFFF" />
+                </LinearLayout>
+                <Button android:id="@+id/pov_player_episodes" android:layout_width="21dp" android:layout_height="21dp"
+                    android:layout_gravity="end|center_vertical" android:layout_marginEnd="15dp"
+                    android:contentDescription="Episodes" android:visibility="gone" />
+                <Button android:id="@+id/pov_player_chapters" android:layout_width="21dp" android:layout_height="21dp"
+                    android:layout_gravity="end|center_vertical" android:layout_marginEnd="15dp"
+                    android:contentDescription="Chapters" />
+            </FrameLayout>
+            <ImageButton android:id="@+id/pov_audio" android:layout_width="33dp" android:layout_height="33dp"
+                android:contentDescription="Audio" android:src="@drawable/cameo_vision_speaker" />
+        </LinearLayout>
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="40.5dp"
+            android:layout_marginTop="22.5dp" android:orientation="horizontal" android:gravity="center_vertical"
+            android:clipChildren="false" android:clipToPadding="false">
+            <ImageButton android:tag="cameo-vision:back" android:layout_width="24dp" android:layout_height="24dp"
+                android:contentDescription="Back 15 seconds" android:src="@drawable/cameo_vision_back15" />
+            <ImageButton android:id="@id/exo_play_pause" android:layout_width="40.5dp" android:layout_height="40.5dp"
+                android:layout_marginStart="12dp" android:contentDescription="Play" />
+            <ImageButton android:tag="cameo-vision:forward" android:layout_width="24dp" android:layout_height="24dp"
+                android:layout_marginStart="12dp" android:contentDescription="Ahead 15 seconds"
+                android:src="@drawable/cameo_vision_forward15" />
+            <TextView android:id="@id/exo_position" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:layout_marginStart="27dp" android:text="0:00"
+                android:textColor="#99FFFFFF" android:includeFontPadding="false" android:maxLines="1" />
+            <androidx.media3.ui.DefaultTimeBar android:id="@id/exo_progress"
+                android:layout_width="0dp" android:layout_height="40.5dp" android:layout_weight="1"
+                android:layout_marginStart="9dp" android:layout_marginEnd="9dp"
+                android:focusable="true" android:contentDescription="Video timeline"
+                app:bar_height="10.5dp" app:touch_target_height="40.5dp" app:scrubber_enabled_size="0dp"
+                app:scrubber_disabled_size="0dp" app:scrubber_dragged_size="0dp" app:played_color="#00000000"
+                app:scrubber_color="#00000000" app:buffered_color="#00000000" app:unplayed_color="#00000000"
+                app:ad_marker_color="#00000000" app:played_ad_marker_color="#00000000" />
+            <TextView android:id="@+id/cameo_player_remaining" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:textColor="#99FFFFFF"
+                android:includeFontPadding="false" android:maxLines="1" />
+            <ImageButton android:tag="cameo-vision:theater" android:layout_width="24dp" android:layout_height="24dp"
+                android:layout_marginStart="27dp" android:contentDescription="Theater"
+                android:src="@drawable/cameo_vision_theater" />
+            <ImageButton android:id="@+id/pov_subtitles" android:layout_width="24dp" android:layout_height="24dp"
+                android:layout_marginStart="12dp" android:contentDescription="Subtitles"
+                android:src="@drawable/cameo_tv_ic_subtitles" />
+            <Button android:id="@+id/pov_player_options" android:layout_width="24dp" android:layout_height="24dp"
+                android:layout_marginStart="12dp" android:contentDescription="Options" />
+        </LinearLayout>
+
+        <!-- The television's parts the kit's bar has no place for: kept for the player's code, never shown. -->
+        <FrameLayout android:id="@+id/cameo_player_tv_times" android:layout_width="0dp" android:layout_height="0dp"
+            android:visibility="gone">
+            <TextView android:id="@id/exo_duration" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:visibility="gone" />
+        </FrameLayout>
+        <LinearLayout android:id="@+id/cameo_player_quick_settings" android:layout_width="0dp"
+            android:layout_height="0dp" android:visibility="gone">
+            <ImageButton android:id="@+id/cameo_player_replay" android:layout_width="0dp" android:layout_height="0dp"
+                android:contentDescription="What did they say?" />
+            <ImageButton android:id="@+id/cameo_player_speed" android:layout_width="0dp" android:layout_height="0dp"
+                android:contentDescription="Playback speed" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/pov_player_sections" android:layout_width="0dp" android:layout_height="0dp"
+            android:visibility="gone">
+            <Button android:id="@+id/pov_player_info" android:layout_width="0dp" android:layout_height="0dp"
+                android:text="Info" />
+            <Button android:id="@+id/cameo_player_insight" android:layout_width="0dp" android:layout_height="0dp"
+                android:text="InSight" android:visibility="gone" />
+            <Button android:id="@+id/pov_player_scenes" android:layout_width="0dp" android:layout_height="0dp"
+                android:text="Scenes" android:visibility="gone" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

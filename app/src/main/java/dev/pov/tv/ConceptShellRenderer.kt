@@ -152,6 +152,14 @@ class ConceptShellRenderer(private val context: Context, private val theme: Them
             params.leftMargin = if (home) 0 else (left * scale).roundToInt()
             params.rightMargin = if (home) 0 else (right * scale).roundToInt()
             params.topMargin=if(home && !theme.isCameoTv)0 else (profile.headerHeight*scale).roundToInt()
+            if (CameoSpatial.active && !home) {
+                // The Quest's window has no tvOS tab bar band above its pages and no television's safe area: a page
+                // starts 28 points down (level with the back button) with visionOS's 48 point margins either side.
+                val point = scroller.resources.displayMetrics.widthPixels / 1280f
+                params.topMargin = (28f * point).roundToInt()
+                params.leftMargin = (48f * point).roundToInt()
+                params.rightMargin = (48f * point).roundToInt()
+            }
             scroller.layoutParams=params
         }
     }

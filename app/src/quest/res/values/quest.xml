@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Cameo's window in the room. -->
+    <item name="cameo_window" type="id" />
+    <!-- visionOS's tab bar beside the window, and the window bar under it. -->
+    <item name="cameo_tab_bar" type="id" />
+    <item name="cameo_window_bar" type="id" />
+    <item name="cameo_window_close" type="id" />
+    <item name="cameo_window_resize_leading" type="id" />
+    <item name="cameo_window_resize_trailing" type="id" />
+    <!-- visionOS's space controls beside the window's trailing edge: the room dark or open, the screen curved or flat. -->
+    <item name="cameo_space_controls" type="id" />
+    <!-- A panel without a background of its own: Cameo draws the window's glass itself. -->
+    <style name="CameoQuestPanel" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:colorBackgroundCacheHint">@null</item>
+    </style>
+    <!-- Cameo's window on the Quest: the app's theme on a see-through window, so the room shows past the window's
+         rounded glass instead of a dark rectangle with square corners around it. -->
+    <style name="CameoQuestWindow" parent="AppTheme">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:colorBackgroundCacheHint">@null</item>
+    </style>
+</resources>

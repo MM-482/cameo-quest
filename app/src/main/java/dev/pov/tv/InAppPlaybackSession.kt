@@ -29,6 +29,7 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioSink
@@ -377,6 +378,15 @@ object InAppPlaybackSession {
                 DataSource.Factory { if(ProtectedPlaybackRequests.approved(sourceUrl))ProtectedHttpDataSource(headers)
                     else OriginBoundHttpDataSource(sourceUrl,headers) }).setTransferListener(deliveryCounter))
         } else DefaultMediaSourceFactory(DefaultDataSource.Factory(application!!).setTransferListener(deliveryCounter))
+        CameoDevicePower.media3BufferBytes(Runtime.getRuntime().maxMemory())?.let { bytes ->
+            // A device with memory to spare (the Meta Quest 3) reads further ahead, so a dip in the connection does
+            // not pause a heavy 4K film. Media3's own starting and resuming thresholds stay as they are.
+            builder.setLoadControl(DefaultLoadControl.Builder()
+                .setTargetBufferBytes(bytes)
+                .setBufferDurationsMs(DefaultLoadControl.DEFAULT_MIN_BUFFER_MS, CameoDevicePower.LONG_READ_AHEAD_MS,
+                    DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS, DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS)
+                .build())
+        }
         if (CameoDevice.isTelevision(application!!)) {
             // TV cadence is an explicit preference and should have one owner.
             builder.setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)

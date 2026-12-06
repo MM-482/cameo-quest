@@ -117,7 +117,8 @@ class CameoTvKitTest {
         val first = 18 + 5
         assertTrue(lit(first, 13))
         assertTrue("Round: lit 4 points from its centre across and down, not 7", lit(first + 4, 13) && lit(first, 13 + 4) && !lit(first + 7, 13) && !lit(first, 13 + 7))
-        assertTrue("The next dot is dim", !lit(first + 22, 13) && Color.red(picture.getPixel(first + 22, 13)) in 100..200)
+        // White at 30% over the capsule, which over Home's picture carries the picture, toned down, under its tint.
+        assertTrue("The next dot is dim", !lit(first + 22, 13) && Color.red(picture.getPixel(first + 22, 13)) in 60..200)
     }
 
     @Test fun `an alert is the kit's compact card with stacked buttons`() = withHome { activity, _, _ ->
@@ -342,8 +343,50 @@ class CameoTvKitTest {
         assertTrue(pip.move(-1)); assertTrue(pip.move(-1)); assertTrue("Left at the first control lets focus leave", !pip.move(-1))
         frame(root)
         export(root, "pip-controls.png")
+        // A pointer (the Quest's controller) lights the control it rests on, and a press acts on the one under it.
+        fun pointer(action: Int, at: Rect?, source: Int = android.view.InputDevice.SOURCE_MOUSE): Boolean {
+            val x = at?.let { it.exactCenterX() - box.left } ?: (box.width() / 2f)
+            val y = at?.let { it.exactCenterY() - box.top } ?: 20f
+            val event = android.view.MotionEvent.obtain(0L, 0L, action, x, y, 0).apply { this.source = source }
+            return try {
+                if (action == android.view.MotionEvent.ACTION_DOWN) pip.frame.dispatchTouchEvent(event)
+                else pip.frame.dispatchGenericMotionEvent(event)
+            } finally { event.recycle() }
+        }
+        pointer(android.view.MotionEvent.ACTION_HOVER_ENTER, cells[1])
+        assertEquals(CameoTvPictureInPicture.MOVE, pip.chosen); assertEquals("Move", name.text.toString())
+        pointer(android.view.MotionEvent.ACTION_HOVER_MOVE, cells[2])
+        assertEquals(CameoTvPictureInPicture.CLOSE, pip.chosen)
+        pointer(android.view.MotionEvent.ACTION_HOVER_EXIT, cells[2])
+        assertEquals("A pinch starting where the pointer rests keeps its choice", CameoTvPictureInPicture.CLOSE, pip.chosen)
+        pointer(android.view.MotionEvent.ACTION_DOWN, cells[1], android.view.InputDevice.SOURCE_TOUCHSCREEN)
+        assertEquals("A press acts on the control under it", CameoTvPictureInPicture.MOVE, pip.chosen)
+        pointer(android.view.MotionEvent.ACTION_HOVER_MOVE, null)
+        assertEquals("Elsewhere on the picture a press returns to the video", CameoTvPictureInPicture.FULL_SCREEN, pip.chosen)
         pip.focus(false)
         assertTrue(!controls.isShown)
+    }
+
+    @Test fun `the paused cast card gives every face its own column`() = withHome { activity, root, _ ->
+        val insight = CameoTvInsight(root)
+        val cast = listOf("Tom Holland", "Sadie Sink", "Zendaya", "Mark Ruffalo").mapIndexed { index, name ->
+            CameoPersonCredit("Q$index", name, "cast", CameoPortrait("https://fixture.invalid/$index.jpg", "", "", "", "", ""))
+        }
+        CameoTvInsight::class.java.getDeclaredField("wantedFor").apply { isAccessible = true }.set(insight, "movie:tt1234567")
+        CameoTvInsight::class.java.getDeclaredMethod("show", List::class.java, String::class.java).apply { isAccessible = true }
+            .invoke(insight, cast, "movie:tt1234567")
+        frame(root)
+        val card = requireNotNull(root.findViewWithTag<ViewGroup>("cameo-tv:insight"))
+        val faces = card.getChildAt(1) as ViewGroup
+        assertEquals(cast.size, faces.childCount)
+        val scale = root.resources.displayMetrics.widthPixels / 960f
+        for (index in 0 until faces.childCount) {
+            val column = faces.getChildAt(index) as ViewGroup
+            assertEquals("Column $index is a whole 76 points wide", Math.round(76 * scale), column.width)
+            assertTrue("Its face is a whole circle", column.getChildAt(0).let { it.left >= 0 && it.right <= column.width })
+        }
+        assertTrue("The card holds the whole row", card.width >= faces.right + card.paddingRight)
+        insight.release()
     }
 
     @Test fun `the picture chooser for a profile`() = withHome { activity, _, _ ->

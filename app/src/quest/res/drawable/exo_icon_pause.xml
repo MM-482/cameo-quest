@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Quest's pause glyph, drawn in the play glyph's 27 x 30 point box. Replaces Media3's own. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="27dp" android:height="30dp" android:viewportWidth="27" android:viewportHeight="30">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M5.5,2 H9.5 A1.8,1.8 0 0 1 11.3,3.8 V26.2 A1.8,1.8 0 0 1 9.5,28 H5.5 A1.8,1.8 0 0 1 3.7,26.2 V3.8 A1.8,1.8 0 0 1 5.5,2 Z M17.5,2 H21.5 A1.8,1.8 0 0 1 23.3,3.8 V26.2 A1.8,1.8 0 0 1 21.5,28 H17.5 A1.8,1.8 0 0 1 15.7,26.2 V3.8 A1.8,1.8 0 0 1 17.5,2 Z" />
+</vector>

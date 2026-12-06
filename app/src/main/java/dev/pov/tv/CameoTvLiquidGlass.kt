@@ -191,8 +191,13 @@ internal class CameoTvLiquidGlass(
     @Suppress("DEPRECATION") override fun getOpacity() = PixelFormat.TRANSLUCENT
 }
 
-/** The transport rail: a glass capsule with a lit played section and a playhead that grows with focus. */
-internal class CameoTvScrubberTrack(private val density: Float, mode: CameoTvLiquidGlass.Mode) : Drawable() {
+/**
+ * The transport rail: a glass capsule with a lit played section and a playhead that grows with focus. On the Quest
+ * ([vision]) it is the visionOS kit's video scrubber instead: a 14 point capsule of white at 10% with a soft light
+ * along its lower edge (an inner shadow of white at 40%), the played part white at 60%, and no playhead.
+ */
+internal class CameoTvScrubberTrack(private val density: Float, mode: CameoTvLiquidGlass.Mode,
+    private val vision: Boolean = false) : Drawable() {
     private val dim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = when (mode) {
             CameoTvLiquidGlass.Mode.CLEAR -> 0x24000000
@@ -239,8 +244,35 @@ internal class CameoTvScrubberTrack(private val density: Float, mode: CameoTvLiq
     /** Horizontal centre of the playhead in the rail's own coordinates. */
     fun headX(): Float = bounds.left + bounds.width() * fraction
 
+    private val visionTrack = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x1AFFFFFF }
+    private val visionLoaded = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x14FFFFFF }
+    private val visionPlayed = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99FFFFFF.toInt() }
+    private val visionEdge = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private fun drawVision(canvas: Canvas) {
+        // 14 points: 10.5 dp, as a kit point is three quarters of a dp in Cameo's window.
+        val thickness = density * 10.5f
+        val centre = bounds.exactCenterY()
+        rail.set(bounds.left.toFloat(), centre - thickness / 2f, bounds.right.toFloat(), centre + thickness / 2f)
+        val corner = thickness / 2f
+        clip.rewind()
+        clip.addRoundRect(rail, corner, corner, Path.Direction.CW)
+        val restore = canvas.save()
+        canvas.clipPath(clip)
+        canvas.drawRect(rail, visionTrack)
+        val x = headX()
+        if (buffered > fraction) canvas.drawRect(x, rail.top, bounds.left + bounds.width() * buffered, rail.bottom, visionLoaded)
+        canvas.drawRect(rail.left, rail.top, x, rail.bottom, visionPlayed)
+        // The kit's inner shadow, 2 points soft and lifted a point: light gathered along the lower edge.
+        val reach = density * 2.25f
+        visionEdge.shader = LinearGradient(0f, rail.bottom - reach, 0f, rail.bottom, 0x00FFFFFF, 0x66FFFFFF, Shader.TileMode.CLAMP)
+        canvas.drawRect(rail.left, rail.bottom - reach, rail.right, rail.bottom, visionEdge)
+        canvas.restoreToCount(restore)
+    }
+
     override fun draw(canvas: Canvas) {
         if (bounds.isEmpty) return
+        if (vision) { drawVision(canvas); return }
         val thickness = density * (6f + 2f * emphasis)
         val centre = bounds.exactCenterY()
         rail.set(bounds.left.toFloat(), centre - thickness / 2f, bounds.right.toFloat(), centre + thickness / 2f)

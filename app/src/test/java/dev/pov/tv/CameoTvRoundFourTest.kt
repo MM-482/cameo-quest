@@ -166,9 +166,79 @@ class CameoTvRoundFourTest {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(CameoTvLibrarySidebar.DWELL_MS + 50))
             frame(root)
             assertEquals(2, descendants(root).filterIsInstance<CameoTvCatalogGrid>().single().childCount)
-            assertTrue(descendants(root).filterIsInstance<TextView>().any { it.text == "Movies" && it.textSize > 40 })
+            // The kit's Library has no heading over the collection: the list's chosen row names it.
+            assertTrue(requireNotNull(root.findViewWithTag<View>("library:section:movies")).isSelected)
+            assertFalse(descendants(root).filterIsInstance<TextView>().any { it.text == "Movies" && it.textSize > 40 })
             export(root, "library-movies.png")
         }
+
+    @Test fun `the Library stands exactly where the tvOS kit draws it`() = withScreen(publicPreview = false) { activity, root ->
+        val library = field(activity, "library") as CameoLibraryStore
+        listOf(MediaItemData("tt0000201", "movie", "First Film", "2020"), MediaItemData("tt0000202", "movie", "Second Film", "2021"))
+            .forEach { library.setWatchlist(it, true) }
+        invoke(activity, "libraryPage")
+        frame(root)
+        val sidebar = requireNotNull(root.findViewWithTag<ViewGroup>(CameoTvLibrarySidebar.TAG))
+        assertNull("The kit's plain list has no panel behind it", sidebar.background)
+        val recent = requireNotNull(root.findViewWithTag<View>("library:section:recent"))
+        val movies = requireNotNull(root.findViewWithTag<View>("library:section:movies"))
+        val first = bounds(root, recent)
+        // Kit: cell 340 x 78 at x=35, y=157; plate 320 x 72 inside it (10 in, 3 down); next row 78 lower.
+        assertEquals(45, first.left); assertEquals(160, first.top); assertEquals(320, first.width()); assertEquals(72, first.height())
+        assertEquals(238, bounds(root, movies).top)
+        assertTrue(movies.requestFocus())
+        frame(root)
+        assertEquals("A list row never grows", 1f, movies.scaleX, 0f)
+        assertEquals(320, bounds(root, movies).width())
+        // Kit: pictures 320 x 180 from x=440, y=160, 40 apart.
+        val grid = descendants(root).filterIsInstance<CameoTvCatalogGrid>().single()
+        val pictures = descendants(grid).filter { it is android.widget.ImageView && it.width > 200 }.map { bounds(root, it) }.sortedBy { it.left }
+        assertEquals(440, pictures[0].left); assertEquals(160, pictures[0].top)
+        assertEquals(320, pictures[0].width()); assertEquals(180, pictures[0].height())
+        assertEquals(800, pictures[1].left)
+        export(root, "kit-library.png")
+    }
+
+    @Test fun `the Library's More list is the kit's list and nothing passes the screen's edge under focus`() =
+        withScreen(publicPreview = false) { activity, root ->
+            invoke(activity, "libraryPage")
+            frame(root)
+            assertTrue(requireNotNull(root.findViewWithTag<View>("library:section:more")).performClick())
+            frame(root)
+            val rows = descendants(root).filter { (it.tag as? String)?.startsWith("action:library:") == true && it.isShown }
+            assertTrue(rows.size >= 8)
+            val boxes = rows.map { bounds(root, it) }
+            assertTrue("Plates 72 points tall", boxes.all { it.height() == 72 })
+            assertEquals("Rows of one group 78 points apart", 78, boxes[2].top - boxes[1].top)
+            assertEquals("The collection starts at the kit's 440 points", 440, boxes[0].left)
+            val header = descendants(root).filterIsInstance<TextView>().first { it.text == "Collection" }
+            assertEquals("Kit section header: 23 points, as written", 23f, header.textSize, .5f)
+            assertTrue(rows[0].requestFocus())
+            frame(root)
+            assertEquals(1f, rows[0].scaleX, 0f)
+            assertTrue("The lit row stays inside the screen", bounds(root, rows[0]).right <= 1840)
+            val label = descendants(rows[0]).filterIsInstance<TextView>().first()
+            assertEquals("Kit row label: Medium 25", 25f, label.textSize, .5f)
+            assertEquals(CameoTvKit.INK, label.currentTextColor)
+            export(root, "kit-library-more.png")
+        }
+
+    @Test fun `the screen behind an Apple TV page is the kit's material over black, a neutral gray`() {
+        val canvas = Canvas(Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888).also { picture ->
+            CameoTvKitBackdrop().apply { setBounds(0, 0, 4, 4) }.draw(Canvas(picture))
+            assertEquals(0xFF1A1A1A.toInt(), picture.getPixel(2, 2))
+        })
+        assertNotNull(canvas)
+    }
+
+    @Test fun `the kit's Library template over its sample wallpaper was read correctly`() {
+        val kit = mapOf((1000f to 40f) to 0xFF1C333E.toInt(), (1800f to 60f) to 0xFF1F3843.toInt(), (400f to 600f) to 0xFF16232A.toInt(),
+            (30f to 700f) to 0xFF162127.toInt(), (1900f to 1070f) to 0xFF1B2F36.toInt())
+        kit.forEach { (point, color) ->
+            val drawn = CameoTvKitBackdrop.colorAt(point.first, point.second)
+            for (shift in intArrayOf(16, 8, 0)) assertEquals("at $point", ((color shr shift) and 255).toFloat(), ((drawn shr shift) and 255).toFloat(), 6f)
+        }
+    }
 
     @Test fun `Movies opens on one glass segmented bar of genres`() = withScreen { activity, root ->
         set(activity, "catalog", CatalogApi { JSONObject("""{"metas":[]}""") })

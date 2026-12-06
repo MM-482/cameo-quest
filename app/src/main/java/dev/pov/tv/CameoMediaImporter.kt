@@ -8,7 +8,7 @@ import android.provider.OpenableColumns
 /** Android's Storage Access Framework covers device, USB and installed network document providers. */
 internal object CameoMediaImporter {
     fun name(context: Context, uri: Uri): String = context.contentResolver.query(uri,
-        arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        arrayOf(OpenableColumns.DISPLAY_NAME), null as android.os.Bundle?, null)?.use { cursor ->
         if (cursor.moveToFirst()) cursor.getString(0) else null
     }?.takeIf(String::isNotBlank) ?: "Imported video"
 
@@ -26,7 +26,7 @@ internal object CameoMediaImporter {
             if (!visited.add(parent) || depth > 12) continue
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent)
             context.contentResolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE), null, null, null,cancellation)?.use { cursor ->
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE), null as android.os.Bundle?, cancellation)?.use { cursor ->
                 while (cursor.moveToNext() && found.size < 2000) {
                     cancellation?.throwIfCanceled()
                     val id = cursor.getString(0); val name = cursor.getString(1).orEmpty(); val mime = cursor.getString(2).orEmpty()

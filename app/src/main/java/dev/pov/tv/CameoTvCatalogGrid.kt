@@ -9,7 +9,16 @@ import java.util.IdentityHashMap
 import kotlin.math.roundToInt
 
 /** Equal TV poster columns (five across the full safe area), measured against the real width they are given. */
-internal class CameoTvCatalogGrid(context: Context, private val columns: Int = 5) : ViewGroup(context) {
+internal class CameoTvCatalogGrid(
+    context: Context,
+    private val columns: Int = 5,
+    /** The space between tiles, and between rows, in Cameo's 960-wide units. */
+    private val gapUnits: Int = 16,
+    private val rowGapUnits: Int = 20,
+    /** A tile's height above its caption for a tile [Int] pixels wide; a 2:3 poster when null. */
+    private val pictureHeight: ((Int) -> Int)? = null,
+) : ViewGroup(context) {
+    private fun art(width: Int): Int = pictureHeight?.invoke(width) ?: (width * 1.5f).roundToInt()
     private val tilesById = SparseArray<View>()
     private val captionHeights = mutableListOf<Int>()
     private val rowHeights = mutableListOf<Int>()
@@ -207,7 +216,7 @@ internal class CameoTvCatalogGrid(context: Context, private val columns: Int = 5
             setMeasuredDimension(width, resolveSize(contentHeight, heightMeasureSpec))
             return
         }
-        val gap = px(16)
+        val gap = px(gapUnits)
         val contentWidth = (width - paddingLeft - paddingRight).coerceAtLeast(0)
         val spaceForTiles = (contentWidth - gap * (columns - 1)).coerceAtLeast(columns)
         val baseWidth = spaceForTiles / columns
@@ -219,14 +228,14 @@ internal class CameoTvCatalogGrid(context: Context, private val columns: Int = 5
             for (column in 0 until minOf(columns, childCount - start)) {
                 val index = start + column
                 val tileWidth = baseWidth + if (column < remainder) 1 else 0
-                val tileHeight = (tileWidth * 1.5f).roundToInt() + px(captionHeights[index])
+                val tileHeight = art(tileWidth) + px(captionHeights[index])
                 getChildAt(index).measure(MeasureSpec.makeMeasureSpec(tileWidth, MeasureSpec.EXACTLY),
                     MeasureSpec.makeMeasureSpec(tileHeight, MeasureSpec.EXACTLY))
                 rowHeight = maxOf(rowHeight, tileHeight)
             }
             rowHeights += rowHeight
             height += rowHeight
-            if (start + columns < childCount) height += px(20)
+            if (start + columns < childCount) height += px(rowGapUnits)
         }
         setMeasuredDimension(width, resolveSize(height, heightMeasureSpec))
     }
@@ -249,9 +258,9 @@ internal class CameoTvCatalogGrid(context: Context, private val columns: Int = 5
             for (column in 0 until minOf(columns, childCount - start)) {
                 val tile = getChildAt(start + column)
                 tile.layout(tileLeft, rowTop, tileLeft + tile.measuredWidth, rowTop + tile.measuredHeight)
-                tileLeft += tile.measuredWidth + px(16)
+                tileLeft += tile.measuredWidth + px(gapUnits)
             }
-            rowTop = rowBottom + px(20)
+            rowTop = rowBottom + px(rowGapUnits)
         }
         laidOutTiles = childCount
         applyArtworkWindow()
@@ -262,21 +271,21 @@ internal class CameoTvCatalogGrid(context: Context, private val columns: Int = 5
         val rows = (entries.size + columns - 1) / columns
         if (dirtyRow >= rows) return
         while (rowTops.size > dirtyRow) { rowTops.removeAt(rowTops.lastIndex); rowBottoms.removeAt(rowBottoms.lastIndex) }
-        var top = rowBottoms.lastOrNull()?.plus(px(20)) ?: paddingTop
+        var top = rowBottoms.lastOrNull()?.plus(px(rowGapUnits)) ?: paddingTop
         for (row in dirtyRow until rows) {
             var height = 0
             for (position in row * columns until minOf((row + 1) * columns, entries.size)) {
-                height = maxOf(height, (virtualTileWidth(position) * 1.5f).roundToInt() + px(entries[position].caption))
+                height = maxOf(height, art(virtualTileWidth(position)) + px(entries[position].caption))
             }
             rowTops += top
             rowBottoms += top + height
-            top += height + px(20)
+            top += height + px(rowGapUnits)
         }
         dirtyRow = rows
     }
 
     private fun virtualTileWidth(position: Int): Int {
-        val space = (geometryWidth - paddingLeft - paddingRight - px(16) * (columns - 1)).coerceAtLeast(columns)
+        val space = (geometryWidth - paddingLeft - paddingRight - px(gapUnits) * (columns - 1)).coerceAtLeast(columns)
         return space / columns + if (position % columns < space % columns) 1 else 0
     }
 
@@ -370,7 +379,7 @@ internal class CameoTvCatalogGrid(context: Context, private val columns: Int = 5
 
     private fun measureEntry(position: Int, tile: View) {
         val width = virtualTileWidth(position)
-        val height = (width * 1.5f).roundToInt() + px(entries[position].caption)
+        val height = art(width) + px(entries[position].caption)
         if (tile.measuredWidth != width || tile.measuredHeight != height || tile.isLayoutRequested)
             tile.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
     }
@@ -378,8 +387,8 @@ internal class CameoTvCatalogGrid(context: Context, private val columns: Int = 5
     private fun measureAndPlace(position: Int, tile: View) {
         measureEntry(position, tile)
         val column = position % columns
-        val space = (geometryWidth - paddingLeft - paddingRight - px(16) * (columns - 1)).coerceAtLeast(columns)
-        val left = paddingLeft + column * (space / columns + px(16)) + minOf(column, space % columns)
+        val space = (geometryWidth - paddingLeft - paddingRight - px(gapUnits) * (columns - 1)).coerceAtLeast(columns)
+        val left = paddingLeft + column * (space / columns + px(gapUnits)) + minOf(column, space % columns)
         val top = rowTops[position / columns]
         if (tile.left != left || tile.top != top || tile.width != tile.measuredWidth || tile.height != tile.measuredHeight || tile.isLayoutRequested)
             tile.layout(left, top, left + tile.measuredWidth, top + tile.measuredHeight)

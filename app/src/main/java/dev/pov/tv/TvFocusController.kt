@@ -155,6 +155,9 @@ internal class TvFocusController(
     }
 
     private fun reveal(view: View, animate: Boolean = false) {
+        // On the Quest focus follows the pointer, and pages scroll only by pinch-drag: revealing what has focus there
+        // ran the page away under the pointer (CameoSpatial.steadyFocus).
+        if (CameoSpatial.active) return
         val inset = CameoTvSafeArea.revealInset(view, scroll)
         if (animate && motion != null) {
             motion.revealWithMotion(view, inset, obstruction())

@@ -43,7 +43,7 @@ class CameoPlayerOverlayTest {
         var sourcesOpened = 0
         fun suggest() = card.show(next,
             onContinue = { sourcesOpened++; card.hide() },
-            onStay = { stayed++; card.hide() },
+            onStop = { stayed++; card.hide() },
         )
         layout(host)
         assertTrue(transport.requestFocus())
@@ -52,10 +52,10 @@ class CameoPlayerOverlayTest {
         assertSame("A suggestion does not grab focus", transport, host.findFocus())
         assertEquals(0, sourcesOpened)
         assertTrue(card.focus())
-        assertEquals("Choose sources", (host.findFocus() as TextView).text.toString())
+        assertEquals("Play", (host.findFocus() as TextView).text.toString())
         assertTrue(card.moveFocus(left = false))
         val stay = host.findFocus() as TextView
-        assertEquals("Keep watching", stay.text.toString())
+        assertEquals("Stop", stay.text.toString())
         assertTrue(stay.performClick())
         assertFalse(card.showing)
         assertFalse(card.hasFocus)

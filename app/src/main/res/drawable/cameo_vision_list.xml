@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Episodes or chapters (the kit's list.bullet, 18 x 13 points). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="18dp" android:height="13dp" android:viewportWidth="18" android:viewportHeight="13">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M1.4,0.1 A1.4,1.4 0 1 1 1.4,2.9 A1.4,1.4 0 1 1 1.4,0.1 Z M1.4,5.1 A1.4,1.4 0 1 1 1.4,7.9 A1.4,1.4 0 1 1 1.4,5.1 Z M1.4,10.1 A1.4,1.4 0 1 1 1.4,12.9 A1.4,1.4 0 1 1 1.4,10.1 Z" />
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.6"
+        android:strokeLineCap="round" android:pathData="M5.6,1.5 H17.2 M5.6,6.5 H17.2 M5.6,11.5 H17.2" />
+</vector>

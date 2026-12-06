@@ -161,7 +161,7 @@ class PlayerActivity : Activity() {
     internal fun auditShowUpNext(show: Boolean) {
         check(applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0)
         upNextAuditHeld = show
-        if (show) upNext.show(PlaybackIdentity("tt0111161", "movie", "The Shawshank Redemption"), onContinue = { }, onStay = { })
+        if (show) upNext.show(PlaybackIdentity("tt0111161", "movie", "The Shawshank Redemption"), onContinue = { }, onStop = { })
         else upNext.hide()
     }
     private var castScan: VlcRendererScan? = null
@@ -234,8 +234,56 @@ class PlayerActivity : Activity() {
         }
     }
 
+    /** On the Quest, a tap outside an open Info, Episodes or Chapters panel closes it (there is no Back button). */
+    private var closingTap = false
+    private var pictureTap = false
+    private var tapAt = 0L
+    private var tapX = 0f
+    private var tapY = 0f
+
+    private fun touches(target: View?, event: android.view.MotionEvent): Boolean {
+        if (target == null || !target.isShown) return false
+        val place = IntArray(2)
+        target.getLocationOnScreen(place)
+        return event.rawX >= place[0] && event.rawX < place[0] + target.width && event.rawY >= place[1] && event.rawY < place[1] + target.height
+    }
+
     override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
         if (!::controls.isInitialized) return super.dispatchTouchEvent(event)
+        if (CameoSpatial.active) {
+            if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) closingTap = playerPanel?.showing == true &&
+                !touches(view.findViewWithTag("cameo-tv:player-panel"), event) && !touches(view.findViewById(R.id.pov_bottom_scrim), event)
+            if (closingTap) {
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_UP -> { closingTap = false; closePanel(focusTab = false) }
+                    android.view.MotionEvent.ACTION_CANCEL -> closingTap = false
+                }
+                return true
+            }
+            // A tap on the picture itself (not on the bar, a panel or a button over the film) shows the controls, or
+            // hides them when they show, as visionOS does. The whole tap is the picture's.
+            if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                pictureTap = !touches(view.findViewById(R.id.pov_bottom_scrim), event) &&
+                    !touches(view.findViewWithTag("cameo-tv:player-panel"), event) &&
+                    !touches(view.findViewById(R.id.pov_skip_chapter), event) &&
+                    !touches(view.findViewWithTag("cameo_player_up_next"), event)
+                tapAt = android.os.SystemClock.uptimeMillis(); tapX = event.rawX; tapY = event.rawY
+            }
+            if (pictureTap) {
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_UP -> {
+                        pictureTap = false
+                        val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop * 3
+                        if (android.os.SystemClock.uptimeMillis() - tapAt < 700 && kotlin.math.hypot(event.rawX - tapX, event.rawY - tapY) < slop) {
+                            if (view.isControllerFullyVisible) { if (!controls.dismissFromRemote()) view.hideController() }
+                            else controls.show()
+                        }
+                    }
+                    android.view.MotionEvent.ACTION_CANCEL -> pictureTap = false
+                }
+                return true
+            }
+        }
         val action = event.actionMasked
         controls.touchInteraction(action)
         return try {
@@ -275,6 +323,8 @@ class PlayerActivity : Activity() {
             InAppPlaybackSession.presentVideoHandoff(view, fullscreen = true)
         }
         setContentView(view)
+        // On the Quest the player is Cameo's window: visionOS's window corners, the room showing past them.
+        if (CameoSpatial.active) CameoSpatial.roundWindow(view, CameoSpatial.WINDOW_CORNER_POINTS * resources.displayMetrics.widthPixels / 1280f)
         configureButtons()
         controls = PlayerControlVisibility.bind(view, animateDock = playerChrome != null || tvChrome != null)
         timeline = CameoPlayerTimeline(view.findViewById<FrameLayout>(R.id.pov_controller_root),
@@ -549,7 +599,8 @@ class PlayerActivity : Activity() {
                         val future = EpisodePresentation.future(episode.released)
                         val (cell, _) = panel.card("cameo-tv:panel-episode:$season:${episode.episode}", episode.thumbnail,
                             "E${episode.episode} \u00b7 ${episode.title}", if (future) "Upcoming" else episode.released.take(10), active, 196f) {
-                            if (!active && !future && player === current) openPlaybackSources(identity.copy(season = season, episode = episode.episode))
+                            if (!active && !future && player === current)
+                                openPlaybackSources(identity.copy(season = season, episode = episode.episode), stopCurrent = ownsSession())
                         }
                         cell
                     }
@@ -754,6 +805,8 @@ class PlayerActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        // On the Quest the room dims while a film is on screen, as visionOS dims it around a playing video.
+        if (CameoSpatial.active) CameoSpatial.playerOnScreen(true)
         if (openingProfileId != CameoProfiles.activeId(this)) {
             notifyPlayer("This video belongs to a different Cameo profile.")
             finish()
@@ -791,6 +844,11 @@ class PlayerActivity : Activity() {
             if (visibility == View.GONE && episodes.hasFocus()) view.findViewById<View>(R.id.pov_player_info).requestFocus()
             episodes.visibility = visibility
             linkSectionButtons()
+        }
+        // The Quest's control bar has one list button (the kit's list.bullet): a show's episodes, else a film's chapters.
+        if (CameoSpatial.active) view.findViewById<View>(R.id.pov_player_chapters)?.let { chapters ->
+            val wanted = if (visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            if (chapters.visibility != wanted) chapters.visibility = wanted
         }
         val title = InAppPlaybackSession.title.ifBlank { "Now playing" }
         val engineLabel = if (televisionTheme == null) " · ${InAppPlaybackSession.engine.label}" else ""
@@ -904,9 +962,15 @@ class PlayerActivity : Activity() {
             ))
     }
 
+    /**
+     * Whether the video playing is this player's own. Choosing another episode stops it (its place is saved first),
+     * so it does not go on playing in the mini player while the chosen episode starts.
+     */
+    private fun ownsSession() = player != null && (InAppPlaybackSession.matches(intent) || intent.getBooleanExtra("reuse_session", false))
+
     private fun pickAnotherSource() {
         val identity = catalogueIdentity()
-        val ownsSession = player != null && (InAppPlaybackSession.matches(intent) || intent.getBooleanExtra("reuse_session", false))
+        val ownsSession = ownsSession()
         if (identity != null) openPlaybackSources(identity, stopCurrent = ownsSession, chooseSource = true)
         else {
             if (ownsSession) InAppPlaybackSession.stop()
@@ -1262,7 +1326,11 @@ class PlayerActivity : Activity() {
                 dismissedUpNext[current] = true
                 openPlaybackSources(next)
             }
-        }, onStay = { dismissUpNext(current) })
+        }, onStop = {
+            dismissedUpNext[current] = true
+            InAppPlaybackSession.stop()
+            finish()
+        })
     }
 
     private fun anchorFor(control: View): Rect? {
@@ -1289,7 +1357,7 @@ class PlayerActivity : Activity() {
             return
         }
         startActivity(Intent(this, MainActivity::class.java).putExtra("open_identity", identity.toJson().toString())
-            .putExtra("choose_source", chooseSource)
+            .putExtra("choose_source", chooseSource).putExtra("from_player", true)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         if (stopCurrent) InAppPlaybackSession.stop()
         finish()
@@ -1350,7 +1418,8 @@ class PlayerActivity : Activity() {
                         val status = if (active) "Now playing" else if (future) "Upcoming" else null
                         add(PlayerSheetChoice(label, checked = active, selectable = !future,
                             presentation = PlayerSheetRowText(label, status = status), focusKey = season to episode.episode) {
-                            if (!active && player === current) openPlaybackSources(identity.copy(season = season, episode = episode.episode))
+                            if (!active && player === current)
+                                openPlaybackSources(identity.copy(season = season, episode = episode.episode), stopCurrent = ownsSession())
                         })
                     }
                 }
@@ -1555,6 +1624,14 @@ class PlayerActivity : Activity() {
 
     private fun chooseSubtitleFile() {
         activeDialog?.dismiss()
+        // A TV has no Android document picker: Cameo's own picker reads its storage and USB drives.
+        televisionTheme?.let { theme ->
+            CameoTvFileBrowser(this, theme, CameoTvFileBrowser.Mode.FILE, "Subtitles",
+                accepts = { it.extension.lowercase(Locale.ROOT) in setOf("srt", "vtt", "ass", "ssa", "sub", "txt") }) { chosen ->
+                chosen.firstOrNull()?.let(::importSubtitleFile)
+            }.show()
+            return
+        }
         try {
             @Suppress("DEPRECATION")
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -1573,7 +1650,10 @@ class PlayerActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != SUBTITLE_DOCUMENT || resultCode != RESULT_OK) return
-        val uri = data?.data ?: return
+        importSubtitleFile(data?.data ?: return)
+    }
+
+    private fun importSubtitleFile(uri: Uri) {
         val expected = player ?: return
         subtitleWorker.execute {
             val imported = runCatching { ExternalSubtitleFiles.import(this, uri) }
@@ -1951,6 +2031,7 @@ class PlayerActivity : Activity() {
 
     override fun onStop() {
         stopped = true
+        if (CameoSpatial.active) CameoSpatial.playerOnScreen(false)
         sceneDialog?.dismiss()
         sceneDialog = null
         opening.stopWatching()

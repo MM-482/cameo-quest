@@ -84,109 +84,100 @@ class SourceScreenNavigationTest {
         }
     }
 
-    @Test fun `TV season and anime group selectors enter long episode lists in order and retain focus on Back`() {
-        val longTitle = "A long episode title follows the travelers through a mountain pass and back to their village " +
-            "before the repairs are finished and the next expedition leaves at sunrise"
-        val released = "2024-03-07"
+    @Test fun `TV anime seasons and parts open as tabs over a sideways row of episode cards, as TV shows do`() {
         val series = MediaItemData("tt1234567", "series", "Series fixture",
-            episodes = (1..120).map { number ->
-                when (number) {
-                    96 -> EpisodeData(1, number, longTitle, released)
-                    97 -> EpisodeData(1, number, "Future episode", "2099-03-07")
-                    else -> EpisodeData(1, number, "Episode $number")
-                }
-            })
+            episodes = (1..12).map { number -> EpisodeData(1, number, "Episode $number", "2024-03-0${number % 9 + 1}") } +
+                (1..3).map { number -> EpisodeData(2, number, "Part two $number", if (number == 3) "2099-01-01" else "2025-01-0$number") })
         val anime = AnimeTitle("12345", "Anime fixture", "series")
-        val animeEpisodes = series.episodes.map { episode ->
+        fun choices(season: Int) = series.episodes.filter { it.season == season }.map { episode ->
             AnimeEpisodeChoice(100 + episode.episode, 200 + episode.episode, episode.title, episode.released, "",
                 PlaybackIdentity(series.imdbId, "series", anime.title, episode.season, episode.episode))
         }
-        val animeCatalog = AnimeEpisodeCatalog(anime, series, listOf(AnimeEpisodeGroup("Season 1", 1, animeEpisodes)))
-
-        // Seasons now open as tvOS's shelf (covered by the next test); anime groups keep the long vertical list.
-        for (isAnime in listOf(true)) fixture(ThemeSpec.CAMEO_GLASS).use { screen ->
-            val selectorTag = if (isAnime) "anime-group:anime:${anime.kitsuId}" else "season:${series.imdbId}"
+        val catalog = AnimeEpisodeCatalog(anime, series,
+            listOf(AnimeEpisodeGroup("Season 1", 1, choices(1)), AnimeEpisodeGroup("Part 2", 2, choices(2))))
+        fixture(ThemeSpec.CAMEO_GLASS).use { screen ->
             val boolean = Boolean::class.javaPrimitiveType!!
             val render: () -> Unit = {
-                invoke(screen.activity, "page", arrayOf(String::class.java, String::class.java, boolean),
-                    series.title, "", false)
-                if (isAnime) invoke(screen.activity, "animeEpisodePicker",
-                    arrayOf(AnimeEpisodeCatalog::class.java, LinearLayout::class.java, boolean), animeCatalog, screen.body, false)
-                else invoke(screen.activity, "seasonPicker",
-                    arrayOf(MediaItemData::class.java, LinearLayout::class.java, boolean), series, screen.body, false)
+                invoke(screen.activity, "page", arrayOf(String::class.java, String::class.java, boolean), series.title, "", false)
+                invoke(screen.activity, "animeEpisodePicker",
+                    arrayOf(AnimeEpisodeCatalog::class.java, LinearLayout::class.java, boolean), catalog, screen.body, false)
             }
             set(screen.activity, "current", render)
             set(screen.activity, "playbackPreferences", PlaybackPreferences(screen.activity))
             set(screen.activity, "store", SecureStore(screen.activity))
             set(screen.activity, "publicPreview", false)
             val history = PlaybackStore(screen.activity)
-            history.save("fixture:episode-96", "Saved under a different display title",
-                PlaybackIdentity(series.imdbId, "series", series.title, 1, 96), 180_000, 600_000)
+            history.save("fixture:episode-6", "Saved", PlaybackIdentity(series.imdbId, "series", series.title, 1, 6), 180_000, 600_000)
             set(screen.activity, "history", history)
             render()
             screen.settle()
 
-            val selector = screen.body.findViewWithTag<View>(selectorTag)
-            fun episode(number: Int): View = screen.body.findViewWithTag("episode:${series.imdbId}:1:$number")
-            fun assertEpisode(number: Int) =
-                assertSame("$selectorTag episode $number owns focus", episode(number), screen.body.findFocus())
-
-            assertTrue(selector.requestFocus())
-            val enter = if (isAnime) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_DOWN
-            val leave = if (isAnime) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_UP
-            screen.key(enter); assertEpisode(1)
-            screen.key(leave); assertSame(selector, screen.body.findFocus())
-            screen.key(enter); assertEpisode(1)
-            for (number in 2..4) {
-                screen.key(KeyEvent.KEYCODE_DPAD_DOWN); assertEpisode(number)
-            }
-
-            assertTrue(episode(95).requestFocus())
-            screen.key(KeyEvent.KEYCODE_DPAD_DOWN); assertEpisode(96)
-            val middle = episode(96)
-            assertTrue(middle.parent is TvChoiceList)
-            assertTrue("Episode children are decorative", descendants(middle).drop(1).none { it.isFocusable || it.isClickable })
-            val title = requireNotNull(middle.findViewWithTag<TextView>("tv:episode-title"))
-            assertEquals(longTitle, title.text.toString())
-            assertTrue("Long titles have a bounded layout", title.maxLines in 1..2)
-            val metadata = requireNotNull(middle.findViewWithTag<TextView>("tv:episode-detail")).text.toString()
-            assertTrue(released in metadata)
-            if (isAnime) {
-                assertTrue("Entry episode 196" in metadata)
-                assertTrue("Overall episode 296" in metadata)
-            }
-            assertTrue(requireNotNull(middle.findViewWithTag<View>("tv:episode-progress")).isShown)
-            assertFalse(episode(95).findViewWithTag<View>("tv:episode-progress")?.isShown == true)
-            assertTrue("The selected playable episode shows its options hint", descendants(middle).filterIsInstance<TextView>()
-                .any { it.isShown && it.text.contains("Hold OK") })
-            assertTrue(middle.isLongClickable)
-            fun episodeScroll(row: View) = generateSequence(row.parent) { it.parent }.filterIsInstance<ScrollView>().first()
-            fun assertInViewport(row: View) {
-                val pane = episodeScroll(row)
-                val gap = 12 * screen.activity.resources.displayMetrics.widthPixels / 960
-                val bounds = Rect(0, 0, row.width, row.height)
-                (pane.getChildAt(0) as ViewGroup).offsetDescendantRectToMyCoords(row, bounds)
-                assertTrue("The selected episode clears the top viewport edge", bounds.top >= pane.scrollY + gap)
-                assertTrue("The selected episode clears the bottom viewport edge",
-                    bounds.bottom <= pane.scrollY + pane.height - gap)
-            }
-            val viewport = episodeScroll(middle).scrollY
-            assertTrue("The middle episode required scrolling", viewport > 0)
-            assertInViewport(middle)
-            screen.key(KeyEvent.KEYCODE_DPAD_CENTER)
-            assertNull(screen.body.findViewWithTag<View>(selectorTag))
-            assertNotNull(screen.body.findViewWithTag<View>("playback:source-service"))
-            screen.activity.onBackPressed()
+            fun episode(season: Int, number: Int): View = screen.body.findViewWithTag("episode:${series.imdbId}:$season:$number")
+            val chosen = screen.body.findViewWithTag<View>("anime-group:anime:${anime.kitsuId}")
+            assertEquals("Season 1, 12 episodes", chosen.contentDescription.toString())
+            assertTrue(chosen.requestFocus())
+            screen.key(KeyEvent.KEYCODE_DPAD_DOWN)
+            assertSame(episode(1, 1), screen.body.findFocus())
+            for (number in 2..4) { screen.key(KeyEvent.KEYCODE_DPAD_RIGHT); assertSame(episode(1, number), screen.body.findFocus()) }
+            val card = episode(1, 6)
+            assertTrue("Anime episodes are the TV shows' cards", card is CameoTvEpisodeCard)
+            assertTrue(card.parent.parent is CameoTvRowScroll)
+            assertTrue("Card children are decorative", descendants(card).drop(1).none { it.isFocusable || it.isClickable })
+            assertTrue(requireNotNull(card.findViewWithTag<View>("tv:episode-progress")).isShown)
+            assertTrue(card.contentDescription.contains("Entry episode 106"))
+            assertTrue(card.isLongClickable)
+            screen.key(KeyEvent.KEYCODE_DPAD_UP)
+            assertSame("Up returns to the tabs", chosen, screen.body.findFocus())
+            val part = screen.body.findViewWithTag<View>("anime-season:anime:${anime.kitsuId}:2")
+            assertEquals(part.id, chosen.nextFocusRightId)
+            assertTrue(part.requestFocus())
             screen.settle()
-            screen.body.viewTreeObserver.dispatchOnPreDraw()
-            assertEpisode(96)
-            if (!isAnime) assertEquals("Back retains the episode viewport", viewport, screen.scroll.scrollY)
-            assertInViewport(episode(96))
-            screen.key(KeyEvent.KEYCODE_DPAD_DOWN); assertEpisode(97)
-            val future = episode(97)
-            assertTrue(future.contentDescription.contains("Not yet released"))
-            assertFalse("Future episodes have no long-press options", future.isLongClickable)
-            assertFalse(future.findViewWithTag<View>("tv:episode-progress")?.isShown == true)
+            assertNotNull(screen.body.findViewWithTag<View>("episode:${series.imdbId}:2:1"))
+            assertNull(screen.body.findViewWithTag<View>("episode:${series.imdbId}:1:1"))
+            assertEquals("Part 2, 3 episodes", screen.body.findViewWithTag<View>("anime-group:anime:${anime.kitsuId}").contentDescription.toString())
+            assertFalse("Future episodes have no long-press options", episode(2, 3).isLongClickable)
+        }
+    }
+
+    @Test fun `TV anime pages show every season of the show as tabs, another season's episodes in place`() {
+        val series = MediaItemData("tt1234567", "series", "Series fixture",
+            episodes = (1..4).map { EpisodeData(1, it, "Episode $it", "2024-03-0$it") } +
+                (1..2).map { EpisodeData(2, it, "Second $it", "2025-01-0$it") })
+        val first = AnimeTitle("100", "Hero Show", "series")
+        val second = AnimeTitle("200", "Hero Show Season 2", "series")
+        fun choices(season: Int) = series.episodes.filter { it.season == season }.map { episode ->
+            AnimeEpisodeChoice(episode.episode, null, episode.title, episode.released, "",
+                PlaybackIdentity(series.imdbId, "series", first.title, episode.season, episode.episode))
+        }
+        val current = AnimeEpisodeCatalog(first, series, listOf(AnimeEpisodeGroup("Season 1", 1, choices(1))))
+        val other = AnimeEpisodeCatalog(second, series, listOf(AnimeEpisodeGroup("Season 2", 2, choices(2))))
+        fixture(ThemeSpec.CAMEO_GLASS).use { screen ->
+            @Suppress("UNCHECKED_CAST")
+            (MainActivity::class.java.getDeclaredField("animeSeasonCatalogs").apply { isAccessible = true }
+                .get(screen.activity) as MutableMap<String, AnimeEpisodeCatalog>)[second.kitsuId] = other
+            set(screen.activity, "playbackPreferences", PlaybackPreferences(screen.activity))
+            set(screen.activity, "store", SecureStore(screen.activity))
+            set(screen.activity, "history", PlaybackStore(screen.activity))
+            set(screen.activity, "publicPreview", false)
+            val boolean = Boolean::class.javaPrimitiveType!!
+            invoke(screen.activity, "page", arrayOf(String::class.java, String::class.java, boolean), first.title, "", false)
+            invoke(screen.activity, "tvAnimeShelf", arrayOf(AnimeEpisodeCatalog::class.java, LinearLayout::class.java, List::class.java, boolean),
+                current, screen.body, listOf(first, second), true)
+            screen.settle()
+
+            fun episode(season: Int, number: Int): View? = screen.body.findViewWithTag("episode:${series.imdbId}:$season:$number")
+            val chosen = screen.body.findViewWithTag<TextView>("anime-group:anime:${first.kitsuId}")
+            assertEquals("Season 1", chosen.text.toString())
+            assertEquals("Season 1, 4 episodes", chosen.contentDescription.toString())
+            assertNotNull(episode(1, 1))
+            val next = screen.body.findViewWithTag<TextView>("anime-entry:anime:${first.kitsuId}:${second.kitsuId}")
+            assertEquals("The show's next season is a tab beside it", "Season 2", next.text.toString())
+            assertEquals(next.id, chosen.nextFocusRightId)
+            assertTrue(next.requestFocus())
+            screen.settle()
+            assertTrue("Its episodes take the row's place", episode(2, 1) is CameoTvEpisodeCard)
+            assertNull(episode(1, 1))
+            assertSame(next, screen.body.findViewWithTag<View>("anime-group:anime:${first.kitsuId}"))
         }
     }
 
