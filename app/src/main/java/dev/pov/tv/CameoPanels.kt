@@ -122,7 +122,7 @@ internal class CameoPanelBuilder(private val context: Context, private val tvThe
         }
     }
 
-    fun show(): AlertDialog = create().apply { show() }
+    fun show(): AlertDialog = create().apply { CameoSpatial.pointerFocus(this); show() }
 }
 
 private data class PanelChoices(

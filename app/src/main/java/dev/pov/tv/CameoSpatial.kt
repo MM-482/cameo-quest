@@ -173,6 +173,35 @@ internal object CameoSpatial {
             setOnClickListener { back() }
         }
 
+    /**
+     * One pinch for a press in a dialog too. Cameo's pop-ups (Search, profiles, quick settings, option sheets, alerts)
+     * are windows of their own, so the main window's pointer focus never reached them, and every control that takes
+     * focus on a first press needed a second pinch: Search's keyboard typed a letter every other pinch (2026-12-06).
+     * Here the control under the pointer takes focus as the pointer rests on it and as a pinch starts, as in the main
+     * window. Everything else the dialog does is left as it is (its own window callback still handles every event).
+     */
+    fun pointerFocus(dialog: android.app.Dialog) {
+        if (!active) return
+        val window = dialog.window ?: return
+        val original = window.callback ?: return
+        if (java.lang.reflect.Proxy.isProxyClass(original.javaClass)) return
+        window.callback = java.lang.reflect.Proxy.newProxyInstance(android.view.Window.Callback::class.java.classLoader,
+            arrayOf(android.view.Window.Callback::class.java)) { _, method, args ->
+            val event = args?.firstOrNull() as? android.view.MotionEvent
+            if (event != null) {
+                val starts = when (method.name) {
+                    "dispatchTouchEvent" -> event.actionMasked == android.view.MotionEvent.ACTION_DOWN
+                    "dispatchGenericMotionEvent" -> event.actionMasked == android.view.MotionEvent.ACTION_HOVER_MOVE ||
+                        event.actionMasked == android.view.MotionEvent.ACTION_HOVER_ENTER
+                    else -> false
+                }
+                if (starts) window.peekDecorView()?.let { focusUnder(it, event.x, event.y) }
+            }
+            try { if (args == null) method.invoke(original) else method.invoke(original, *args) }
+            catch (failure: java.lang.reflect.InvocationTargetException) { throw failure.targetException ?: failure }
+        } as android.view.Window.Callback
+    }
+
     /** visionOS's close button: a 44 point glass circle with an xmark, for a sheet the Quest has no Back key to leave. */
     fun closeButton(context: android.content.Context, point: Float, close: () -> Unit): View =
         android.widget.ImageView(context).apply {

@@ -48,7 +48,22 @@ internal object CameoTvTextEntry {
         // A household PIN is typed on the kit's PIN entry screen: boxes for the digits, a row of digits, one button.
         val pin = secret && (title.contains("PIN") || hint.contains("PIN"))
         fun pt(points: Float) = (points * ui.scale / 2f + .5f).toInt()
-        val dialog = Dialog(activity, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen)
+        val dialog = object : Dialog(activity, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen) {
+            // On the Quest what the pointer rests on takes focus, so a key lights under it and one pinch types it
+            // (keys take focus on a first press otherwise, so every letter needed two).
+            override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+                if (CameoSpatial.active && event.actionMasked == android.view.MotionEvent.ACTION_DOWN)
+                    window?.decorView?.let { CameoSpatial.focusUnder(it, event.x, event.y) }
+                return super.dispatchTouchEvent(event)
+            }
+
+            override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean {
+                if (CameoSpatial.active && (event.actionMasked == android.view.MotionEvent.ACTION_HOVER_MOVE ||
+                        event.actionMasked == android.view.MotionEvent.ACTION_HOVER_ENTER))
+                    window?.decorView?.let { CameoSpatial.focusUnder(it, event.x, event.y) }
+                return super.dispatchGenericMotionEvent(event)
+            }
+        }
         val root = FrameLayout(activity).apply {
             tag = "cameo-tv:text-entry"
             clipChildren = false

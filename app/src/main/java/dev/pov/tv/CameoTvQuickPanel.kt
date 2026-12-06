@@ -142,6 +142,7 @@ internal class CameoTvQuickPanel(
         dialog.setOnShowListener {
             (row.findViewWithTag<View>("cameo-tv:who:${current?.id}") ?: row.getChildAt(0))?.requestFocus()
         }
+        CameoSpatial.pointerFocus(dialog)
         dialog.show()
         return dialog
     }

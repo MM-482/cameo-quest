@@ -131,6 +131,7 @@ internal object CameoTrailerPreview {
             if (wasPlaying && InAppPlaybackSession.currentPlayer === player) player?.play()
             opener?.post { if (opener.isAttachedToWindow && opener.isShown && !activity.isFinishing) opener.requestFocus() }
         }
+        CameoSpatial.pointerFocus(dialog)
         dialog.show()
         val width = activity.resources.displayMetrics.widthPixels
         val height = activity.resources.displayMetrics.heightPixels

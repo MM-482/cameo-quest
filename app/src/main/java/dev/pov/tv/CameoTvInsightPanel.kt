@@ -83,6 +83,7 @@ internal class CameoTvInsightPanel(private val activity: Activity) {
             closed()
         }
         dialog = window
+        CameoSpatial.pointerFocus(window)
         window.show()
         back = fill(sheet, identity, { dialog === window }, heading = true, pausedCast = pausedCast, open = open)
     }

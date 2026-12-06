@@ -128,6 +128,7 @@ internal class CameoTvFileBrowser(
             waitingForAccess = true
             runCatching { activity.requestPermissions(arrayOf(media), ACCESS_REQUEST) }.onFailure { waitingForAccess = false }
         }
+        CameoSpatial.pointerFocus(dialog)
         dialog.show()
         dialog.window?.let { window ->
             window.setLayout(-1, -1)

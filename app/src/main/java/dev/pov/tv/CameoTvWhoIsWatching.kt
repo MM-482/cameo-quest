@@ -209,6 +209,7 @@ internal class CameoTvWhoIsWatching(
         dialog.setOnShowListener {
             (cells.getOrNull(choices.indexOfFirst { it?.key == person.picture }.coerceAtLeast(0)) ?: cells.first()).requestFocus()
         }
+        CameoSpatial.pointerFocus(dialog)
         dialog.show()
         return dialog
     }
@@ -253,6 +254,7 @@ internal class CameoTvWhoIsWatching(
             val start = people.indexOfFirst(Person::current).coerceAtLeast(0)
             (row.getChildAt(start) ?: row.getChildAt(0))?.requestFocus()
         }
+        CameoSpatial.pointerFocus(dialog)
         dialog.show()
         return dialog
     }

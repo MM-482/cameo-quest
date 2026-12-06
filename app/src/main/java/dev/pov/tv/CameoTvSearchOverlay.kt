@@ -114,6 +114,7 @@ internal class CameoTvSearchOverlay(
             setDimAmount(.48f)
             setWindowAnimations(0)
         }
+        CameoSpatial.pointerFocus(dialog)
         dialog.show()
         dialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
         if (!openKeyboard) body.post { focus.first() }

@@ -13,6 +13,7 @@ import kotlin.math.roundToInt
 
 /** Keeps a single modal window above the video while the user moves between playback options. */
 internal class FullscreenPlayerOptionDialog(val activity: Activity) : Dialog(activity) {
+    init { CameoSpatial.pointerFocus(this) }
     private val television = CameoDevice.isTelevision(activity)
     private val standardTravel = ((if (television) 16 else 8) * activity.resources.displayMetrics.density).roundToInt()
     private val popoverTravel = (6 * activity.resources.displayMetrics.density).roundToInt()

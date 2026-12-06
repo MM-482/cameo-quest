@@ -93,6 +93,7 @@ internal class DeviceAuthorizationDialog(
                 if (active) cancelAttempt()
                 active = false
             }
+            CameoSpatial.pointerFocus(window)
             window.show()
             retryButton = window.getButton(DialogInterface.BUTTON_POSITIVE).apply { setOnClickListener { begin() } }
             cancelButton = window.getButton(DialogInterface.BUTTON_NEGATIVE).apply { setOnClickListener { dismiss() } }
@@ -170,6 +171,7 @@ internal class DeviceAuthorizationDialog(
                 if (active) cancelAttempt()
                 active = false
             }
+            CameoSpatial.pointerFocus(window)
             window.show()
         }
         cancelButton?.requestFocus()

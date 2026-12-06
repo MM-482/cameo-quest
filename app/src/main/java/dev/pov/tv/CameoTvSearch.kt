@@ -342,7 +342,6 @@ internal class CameoTvSearch(
 
     fun showKeyboard() {
         if (!panel.isAttachedToWindow) return
-        if (CameoSpatial.active) { visionTyping(); return }
         if (!keyboardOpen) {
             keyboardOpen = true
             keyboard.view.visibility = View.VISIBLE
@@ -944,8 +943,9 @@ internal class CameoTvSearch(
 
     /**
      * Search on the Quest, as visionOS has it: a capsule of glass 44 points tall at the top of the page with a
-     * magnifier and Regular 17 type (the hint at 60%), which brings up the headset's own keyboard. tvOS's keyboard on
-     * the page and "Type on phone" have no place there.
+     * magnifier and Regular 17 type (the hint at 60%). It opens Cameo's own keyboard on the page: the headset's
+     * keyboard never comes up for Cameo's window (Horizon OS gives no window focus to a panel's display, so Android
+     * refuses the keyboard: "onFailed at PHASE_CLIENT_VIEW_SERVED", seen 2026-12-06). "Type on phone" has no place there.
      */
     private fun visionField(field: LinearLayout) {
         val point = context.resources.displayMetrics.widthPixels / 1280f
@@ -958,19 +958,12 @@ internal class CameoTvSearch(
             setTextSize(TypedValue.COMPLEX_UNIT_PX, CameoTvTextStyle.size(17f * point))
             setHintTextColor(0x99FFFFFF.toInt())
             setPadding(pt(8f), 0, pt(8f), 0)
-            showSoftInputOnFocus = true
+            showSoftInputOnFocus = false
             isFocusableInTouchMode = true
-            setOnClickListener { visionTyping() }
+            setOnClickListener { showKeyboard() }
             setOnFocusChangeListener { _, _ -> field.foreground = null }
         }
         panel.addView(field, LinearLayout.LayoutParams(-1, pt(44f)).apply { bottomMargin = pt(16f) })
-    }
-
-    /** The headset's keyboard for the search field. */
-    private fun visionTyping() {
-        input.requestFocus()
-        val keyboard = context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
-        input.post { keyboard?.showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }
     }
 
     private fun cancel() {
