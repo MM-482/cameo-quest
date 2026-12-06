@@ -5,7 +5,6 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
-import android.text.Layout
 import android.view.Gravity
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
@@ -52,7 +51,7 @@ internal fun cameoGlassEpisodeRow(
         includeFontPadding = false
         gravity = Gravity.START
         textDirection = View.TEXT_DIRECTION_FIRST_STRONG
-        breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+        breakStrategy = android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE
         setHorizontallyScrolling(false)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }

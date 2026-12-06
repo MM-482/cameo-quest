@@ -17,6 +17,7 @@ import androidx.media3.ui.PlayerView
  * design kit). A small glass caption lies on it. Select returns to the video, holding Select opens its options
  * (which can move the picture to another corner), and the corner is remembered.
  */
+@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 internal class CameoTvPictureInPicture(private val context: Context, theme: ThemeSpec) {
     enum class Corner { BOTTOM_END, BOTTOM_START, TOP_START, TOP_END }
 

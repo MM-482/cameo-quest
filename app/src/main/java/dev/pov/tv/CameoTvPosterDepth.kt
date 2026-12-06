@@ -212,7 +212,8 @@ internal class CameoTvPosterDepth(private val surface: View, radius: Int, focusC
          * (the Home backdrop and its text, 5-13 ms on the main thread) waits until then so it cannot stall the sweep.
          */
         fun settledAfterFocusMillis(context: android.content.Context): Long {
-            val scale = ValueAnimator.getDurationScale()
+            val scale = if (android.os.Build.VERSION.SDK_INT >= 33) ValueAnimator.getDurationScale()
+                else android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
             if (scale <= 0f || !CameoTvGlassPreferences.motionEnabled(context)) return 240L
             return maxOf(240L, ((SWEEP_DELAY_MS + SWEEP_MS) * scale).toLong() + 40L)
         }

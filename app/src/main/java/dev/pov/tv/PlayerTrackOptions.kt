@@ -10,6 +10,7 @@ import java.util.Locale
 
 internal enum class TrackChoiceKind { AUTOMATIC, OFF, TRACK }
 
+@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 internal data class PlayerTrackChoice(
     val label: String,
     val type: Int,

@@ -9,6 +9,7 @@ import androidx.media3.common.Player
  * The badges tvOS shows in a video's Info: read from the tracks actually playing (not the file's name), so
  * a 1080p copy never claims 4K. A badge is left out when the player does not report what it needs.
  */
+@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 internal object CameoPlayerBadges {
     fun of(player: Player): List<String> {
         val tracks = runCatching { player.currentTracks }.getOrNull() ?: return emptyList()

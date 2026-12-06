@@ -147,7 +147,7 @@ internal class CameoPlaybackChoiceList(
         gravity = Gravity.START
         textDirection = View.TEXT_DIRECTION_FIRST_STRONG
         setHorizontallyScrolling(false)
-        breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+        breakStrategy = android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE
         hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
         setTextIsSelectable(false)
     }

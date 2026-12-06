@@ -26,6 +26,7 @@ internal enum class VlcEvent {
     FIRST_FRAME, FOCUS_LOSS, OUTPUT_READY, OUTPUT_LOST,
 }
 
+@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 internal class VlcDocumentOpenException(errorCode: Int) : PlaybackException(
     "Cameo couldn't open this file. Check that it is still available, or select it again in Library.",
     null,

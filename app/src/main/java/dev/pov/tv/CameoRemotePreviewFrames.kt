@@ -85,8 +85,12 @@ internal class CameoRemotePreviewFrames(private val host: View) {
         val started = SystemClock.elapsedRealtime()
         val frame = runCatching {
             val height = (request.width * 9 / 16).coerceAtLeast(1)
-            opened.getScaledFrameAtTime(request.timeMs.coerceAtLeast(0L) * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                request.width, height)
+            val at = request.timeMs.coerceAtLeast(0L) * 1_000L
+            if (android.os.Build.VERSION.SDK_INT >= 27) opened.getScaledFrameAtTime(at, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, request.width, height)
+            // Android 8.0 has no scaled read: the full frame, made card-sized here.
+            else opened.getFrameAtTime(at, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let { full ->
+                android.graphics.Bitmap.createScaledBitmap(full, request.width, height, true).also { if (it !== full) full.recycle() }
+            }
         }.getOrNull()
         // A picture that takes this long would lag the remote; this stream keeps the time-only card.
         if (SystemClock.elapsedRealtime() - started > SLOW_MS) failedUri = request.uri

@@ -18,6 +18,7 @@ internal data class SeriesTracks(val audio: String? = null, val subtitles: Strin
 }
 
 /** Only language choices travel across episodes. Native track indices and external files stay with their video. */
+@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 internal class SeriesTrackPreferences(context: Context, profileId: String = CameoProfiles.activeId(context)) {
     private val settings = context.applicationContext.getSharedPreferences(
         CameoProfiles.scopedKey("cameo_series_languages", profileId), Context.MODE_PRIVATE
