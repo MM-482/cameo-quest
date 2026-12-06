@@ -21,16 +21,22 @@
 </p>
 
 <p align="center">
-  <img src="docs/quest/quest-home-tabs-open.jpg" width="820" alt="Cameo's Home in a rounded glass window, with the tab bar open beside it">
+  <img src="docs/quest/headset-movies.jpg" width="900" alt="Cameo's Movies page in a curved glass window floating in a dark room on a Meta Quest 3, with the tab bar on its left and the space switches on its right">
 </p>
 
 Cameo is a standalone app by Mark Mateo, based on the original POV Kodi add-on ([kodifitzwell's POV project](https://github.com/kodifitzwell/repo)). This is its Meta Quest version: the same library, sources and player, set in your room as a visionOS window. Bring your own media, compatible add-ons and service accounts; Cameo supplies no media, subscriptions or account credentials.
 
 ## In the headset
 
-| The title page | The player and its episodes |
+| Cast and crew on a title page | A show's seasons as tabs, its episodes in a row |
 | --- | --- |
-| <img src="docs/quest/quest-title.jpg" width="400" alt="A title page with Play, Browse Episodes, add and more buttons"> | <img src="docs/quest/quest-player-episodes.jpg" width="400" alt="The video bar with the episodes panel open above it"> |
+| <img src="docs/quest/headset-cast.jpg" width="440" alt="A documentary's title page with round cast portraits and a row of similar titles"> | <img src="docs/quest/headset-seasons.jpg" width="440" alt="A fantasy series' page with Season 1, 2, 3 and Specials tabs over a row of episode stills"> |
+| **Dark Room and Curved Screen switches** | **The tab bar, opened by pointing at it** |
+| <img src="docs/quest/headset-switches.jpg" width="440" alt="The curved window with the Dark Room and Curved Screen switches open and on beside it"> | <img src="docs/quest/headset-tab-bar.jpg" width="440" alt="A series title page with the tab bar open: Home, Movies, TV Shows, Anime, Library, Search and Settings"> |
+
+<p align="center">
+  <img src="docs/quest/headset-shows.jpg" width="900" alt="The TV Shows page: a wall of series posters in the curved window">
+</p>
 
 - **A window you can place.** A rounded glass window at eye height. Hold the bar under it to move it, drag its corners to resize it, and point at the bar to see Cameo's name. The tab bar stands beside the window and opens out when you point at it.
 - **Dark room from the start.** Everything around the window goes black the moment Cameo opens. The switches beside the window bring the room back or bend the screen into a **curved** cinema screen, and Cameo remembers both choices.
@@ -68,4 +74,4 @@ The Quest build type (`quest`) adds the Meta Spatial SDK and the code in `app/sr
 
 Cameo's source is distributed under the [GNU GPL version 3](LICENSE). Original POV assets keep their upstream credit. Cameo includes VideoLAN LibVLC, AndroidX Media3, ZXing and the Inter, Instrument Serif and Cormorant Garamond fonts ([application notices](app/src/main/assets/NOTICE.txt), [font notices](app/src/main/assets/FONT_NOTICES.md)). The Quest build uses the Meta Spatial SDK under Meta's own SDK license; Gradle downloads it, and it is not part of this repository.
 
-The design is inspired by Apple's visionOS. Cameo is not affiliated with or endorsed by Apple or Meta. The pictures on this page are drawn from sample data on a computer.
+The design is inspired by Apple's visionOS. Cameo is not affiliated with or endorsed by Apple or Meta. The pictures on this page were captured on a Meta Quest 3 with Dark Room and Curved Screen on; posters and photos come from the public catalogs Cameo browses.
